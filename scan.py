@@ -104,6 +104,7 @@ CHECK_BY_HAND = {
     "ssrf": "point the URL at a server you control, then at http://127.0.0.1 and http://169.254.169.254/. A hit on your server or internal data means SSRF.",
     "open-redirect": "set the value to https://example.com or //example.com. Landing on that site means open redirect.",
     "prototype-pollution": "send {\"__proto__\":{\"polluted\":\"yes\"}} or a path like __proto__.polluted, then check in a later request whether new objects have polluted=yes. If they do, it is prototype pollution.",
+    "jwt": "change the token payload (e.g. another user id) and send it with a broken signature, with alg none, or signed with the found secret. Being accepted means the token check is weak.",
     "mass-assignment": "add an extra field to the JSON body, e.g. \"role\":\"admin\" or \"isAdmin\":true, then read the record back. The field sticking means mass assignment.",
 }
 
@@ -116,6 +117,7 @@ CLASS_SANITIZER = {
     "ssrf": re.compile(r"(?i)(allow-?list|whitelist|isPrivate|isInternal|new URL\(.*\)\.(host|hostname))"),
     "open-redirect": re.compile(r"(?i)(allow-?list|whitelist|startsWith\(['\"]/['\"]\)|isSafeUrl|isRelative)"),
     "prototype-pollution": re.compile(r"(?i)(__proto__|Object\.create\(null\)|new Map\(|hasOwn|Object\.freeze\(Object\.prototype)"),
+    "jwt": re.compile(r"(?i)(algorithms\s*:\s*\[\s*['\"](RS|ES|PS|HS)\d{3}|jwtVerify\(|process\.env\.\w*(SECRET|KEY)\b(?!\s*(\|\||\?\?)))"),
     "mass-assignment": re.compile(r"(?i)(allow-?list|whitelist|_\.pick|\bpick\(|\bomit\(|stripUnknown|excludeExtraneousValues)"),
 }
 ADMIN_ONLY = re.compile(r"(?i)(isAdmin|requireAdmin|adminOnly|ensureAdmin|role\s*[=!]==?\s*['\"]admin|/admin\b)")

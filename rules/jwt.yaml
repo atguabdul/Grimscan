@@ -1,0 +1,137 @@
+rules:
+  - id: jwt-decode-used-as-verify
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Decoding a JWT does not authenticate its claims. Use jwt.verify(token, key,
+      { algorithms: ['RS256'] }) with a trusted key and your expected algorithm,
+      or await jose.jwtVerify with the same restrictions. Use only verified claims.
+    metadata:
+      bug-class: jwt
+      title: JWT decoded without signature verification
+      cwe: "CWE-345: Insufficient Verification of Data Authenticity"
+      base-confidence: 65
+      teaching-note: >-
+        Send a token with a changed payload (e.g. another user id) and a broken or
+        empty signature. Being accepted as that user means the token is not verified.
+    patterns:
+      - pattern-either:
+          - pattern: jwt.decode(...)
+          - pattern: jsonwebtoken.decode(...)
+          - pattern: jose.decodeJwt(...)
+          - patterns:
+              - pattern-inside: |
+                  import { decode } from 'jsonwebtoken';
+                  ...
+              - pattern: decode(...)
+      - pattern-not-inside: |
+          function $F(...) {
+            ...
+            jwt.verify(...);
+            ...
+          }
+      - pattern-not-inside: |
+          function $F(...) {
+            ...
+            jsonwebtoken.verify(...);
+            ...
+          }
+      - pattern-not-inside: |
+          function $F(...) {
+            ...
+            jose.jwtVerify(...);
+            ...
+          }
+      - pattern-not-inside: |
+          (...) => {
+            ...
+            jwt.verify(...);
+            ...
+          }
+      - pattern-not-inside: |
+          (...) => {
+            ...
+            jsonwebtoken.verify(...);
+            ...
+          }
+      - pattern-not-inside: |
+          (...) => {
+            ...
+            jose.jwtVerify(...);
+            ...
+          }
+
+  - id: jwt-verify-without-algorithms
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Restrict JWT verification to the algorithm your issuer uses. Pass an explicit
+      allowlist such as { algorithms: ['RS256'] } to jwt.verify with the matching key.
+    metadata:
+      bug-class: jwt
+      title: JWT verification without an algorithm allowlist
+      cwe: "CWE-327: Use of a Broken or Risky Cryptographic Algorithm"
+      base-confidence: 45
+      teaching-note: >-
+        Check which key type is used. With a public RSA key, try an HS256 token
+        signed with that public key as the secret (algorithm confusion) in your lab.
+    patterns:
+      - pattern-either:
+          - pattern: jwt.verify($TOKEN, $KEY)
+          - pattern: jsonwebtoken.verify($TOKEN, $KEY)
+          - pattern: jwt.verify($TOKEN, $KEY, { ... }, ...)
+          - pattern: jsonwebtoken.verify($TOKEN, $KEY, { ... }, ...)
+      - pattern-not: 'jwt.verify($TOKEN, $KEY, { ..., algorithms: $ALGS, ... }, ...)'
+      - pattern-not: 'jsonwebtoken.verify($TOKEN, $KEY, { ..., algorithms: $ALGS, ... }, ...)'
+
+  - id: jwt-none-algorithm
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      The none algorithm permits unsigned JWTs. Remove 'none' from the verification
+      allowlist and sign tokens with a trusted key and an explicit algorithm such as RS256.
+    metadata:
+      bug-class: jwt
+      title: Unsigned JWT accepted or issued
+      cwe: "CWE-327: Use of a Broken or Risky Cryptographic Algorithm"
+      base-confidence: 75
+      teaching-note: >-
+        Send a token with header {"alg":"none"} and an empty signature. Being
+        accepted means unsigned tokens work.
+    pattern-either:
+      - pattern: 'jwt.verify($TOKEN, $KEY, { ..., algorithms: [..., "none", ...], ... }, ...)'
+      - pattern: 'jsonwebtoken.verify($TOKEN, $KEY, { ..., algorithms: [..., "none", ...], ... }, ...)'
+      - pattern: 'jwt.sign($DATA, $KEY, { ..., algorithm: "none", ... }, ...)'
+      - pattern: 'jsonwebtoken.sign($DATA, $KEY, { ..., algorithm: "none", ... }, ...)'
+
+  - id: jwt-hardcoded-secret
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A secret embedded in source code can let others forge tokens. Load a strong
+      secret from a secret manager or environment variable, fail if it is missing,
+      and rotate any exposed secret.
+    metadata:
+      bug-class: jwt
+      title: Hardcoded JWT secret or fallback
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      base-confidence: 55
+      teaching-note: >-
+        Search the repo history and public copies for the same literal. Anyone with
+        it can sign tokens: sign one yourself in your lab and see if it is accepted.
+    patterns:
+      - pattern-either:
+          - pattern: jwt.sign($DATA, $KEY, ...)
+          - pattern: jwt.verify($DATA, $KEY, ...)
+          - pattern: jsonwebtoken.sign($DATA, $KEY, ...)
+          - pattern: jsonwebtoken.verify($DATA, $KEY, ...)
+      # Semgrep propagates constant strings into the key argument.
+      - metavariable-pattern:
+          metavariable: $KEY
+          patterns:
+            - pattern-either:
+                - pattern: '"..."'
+                - pattern: '$ENV || "..."'
+                - pattern: '$ENV ?? "..."'
+            # a literal inside a call is a file name or similar, e.g. fs.readFileSync('key.pem')
+            - pattern-not-inside: $F(...)

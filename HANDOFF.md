@@ -42,7 +42,7 @@ vulnerability reporting) before anything is published.
 ## 3. How to run the tests
 
 ```bash
-semgrep --test --config rules/ tests/rules/ --metrics=off   # rule tests (// ruleid: and // ok:)
+python3 tests/run_rule_tests.py                             # rule tests (semgrep --test on rules/, fails if a file was skipped)
 python3 tests/run_tests.py                                  # whole tool vs sample-app markers
 python3 tests/test_helpers.py                               # helper functions in scan.py
 ```
@@ -52,6 +52,12 @@ file (a single file crashes semgrep 1.190). Each test file name must match
 its rule file name: `rules/X.yaml` is tested by `tests/rules/X.js`.
 
 Save the output with the latest run in `tests/last_run.txt`.
+
+Windows note: plain `semgrep --test` can drop a rule file when its parallel
+workers race on `~/.semgrep/settings.yml`, and still print "All tests passed".
+`tests/run_rule_tests.py` uses a private settings file, retries, and fails
+unless every rule in a tested file was run. Also: `idor-owner-id-from-client`
+has no `// ruleid:` line of its own in `tests/rules/idor-express.js` yet.
 
 ## 4. What is done (all tests pass, see tests/last_run.txt)
 
@@ -67,6 +73,7 @@ Save the output with the latest run in `tests/last_run.txt`.
 | open-redirect | files-and-requests.yaml | (same file) | 1/1, 0/1, 60 vs - |
 | mass-assignment | mass-assignment.yaml | 15 / 9 | 3/3, 0/3, 50 vs - |
 | prototype-pollution (2 rules) | prototype-pollution.yaml | 18 / 11 | 3/3, 0/3, 55 vs - |
+| jwt (4 rules) | jwt.yaml | 14 / 10 | 4/4, 0/4, 55 vs - |
 
 Known miss (on purpose): an IDOR where the DB call is in a helper in another
 file. Semgrep OSS only follows data inside one function.
@@ -114,7 +121,7 @@ Useful facts learned along the way:
 4. **Prototype pollution** (DONE, rules/prototype-pollution.yaml): recursive merge or set-by-path on
    request data, `obj[key1][key2] = value` with keys from the request, old
    lodash `merge`/`set`/`defaultsDeep`.
-5. **JWT problems** (not written): `jwt.decode` used as if it verified,
+5. **JWT problems** (DONE, rules/jwt.yaml): `jwt.decode` used as if it verified,
    `algorithms` missing or containing `none`, hard-coded secrets.
 6. **Better per-class signals** in `score_generic()`: SSRF with a fixed host
    but user-controlled path, redirect allowlists, `path.resolve(...).startsWith`
