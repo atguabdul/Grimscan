@@ -13,6 +13,7 @@ them, so you read the strongest leads first.
 | `path-traversal` | request data in a file path (`fs.*`, `sendFile`, `download`) |
 | `ssrf` | request data controls the URL the server fetches (`fetch`, `axios`, `got`...) |
 | `open-redirect` | request data controls a redirect target |
+| `mass-assignment` | the whole request body is written into a model |
 
 It does not find vulnerabilities by itself. It turns "read 900 files" into
 "read these 20 handlers first", and explains *why* each one looks suspicious.
@@ -92,6 +93,7 @@ Current result on the sample app (`tests/last_run.txt`):
 | path-traversal | 1 / 1 | 0 / 1 | 70 vs - |
 | ssrf | 1 / 1 | 0 / 1 | 70 vs - |
 | open-redirect | 1 / 1 | 0 / 1 | 60 vs - |
+| mass-assignment | 3 / 3 | 0 / 3 | 50 vs - |
 
 Plus 1 known IDOR miss on purpose (the DB call sits in a helper in another
 file). Rule tests: 30 `ruleid` and 28 `ok` cases across the three rule files,
@@ -105,6 +107,7 @@ on the TODO list in `HANDOFF.md`.
 | `rules/idor-express.yaml` | The two IDOR rules, heavily commented. Read this to learn the bug pattern. |
 | `rules/injection.yaml` | SQLi, NoSQLi, command injection, code / template injection. |
 | `rules/files-and-requests.yaml` | Path traversal, SSRF, open redirect. |
+| `rules/mass-assignment.yaml` | Mass assignment. |
 | `rules/context.yaml` | Helper rules (not findings): handlers, routes, `router.use()` middleware. |
 | `scan.py` | Clones repos, runs Semgrep, scores each finding, writes the reports. |
 | `sample-app/` | A small Express app with planted bugs (`// VULN`), look-alikes that are fine (`// SAFE`) and 1 `// KNOWN-MISS`. `routes/tools.js` holds one VULN/SAFE pair per non-IDOR class (`// VULN:sqli`). |
@@ -197,7 +200,7 @@ MIT, see `LICENSE`.
 
 **وش تسوي الأداة؟** تقرأ كود تطبيقات Node.js (Express) وتدور على أماكن توصل
 فيها قيمة من الطلب لمكان خطير بدون فحص. تدور على 8 أنواع: IDOR، SQLi، NoSQLi،
-Command injection، Code/Template injection، Path traversal، SSRF، Open redirect.
+Command injection، Code/Template injection، Path traversal، SSRF، Open redirect، Mass assignment.
 بعدين ترتب النتائج من الأقوى للأضعف وتشرح لك سبب كل درجة، وتقول لك كيف تتأكد
 منها بيدك.
 

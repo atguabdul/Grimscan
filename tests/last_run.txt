@@ -1,80 +1,89 @@
-# nodehound test run 2026-12-18 13:59 UTC, semgrep 1.190.0
+# nodehound test run 2026-12-18 15:45 UTC, semgrep 1.190.0
 
 ## 1. Rule tests: semgrep --test --config rules/ tests/rules/
-10/10: ✓ All tests passed
+11/11: ✓ All tests passed
+No tests for fixes found.
 
 ## 2. Sample app: python3 tests/run_tests.py
 file:line                          class           expected   flagged  score
-routes/billing.js:8                idor            VULN       yes      70
-routes/billing.js:14               idor            VULN       yes      85
-routes/billing.js:21               idor            VULN       yes      85
-routes/billing.js:27               idor            VULN       yes      70
-routes/billing.js:33               idor            SAFE       no       -
-routes/billing.js:39               idor            SAFE       yes      20
-routes/billing.js:44               idor            SAFE       no       -
-routes/cards.js:9                  idor            VULN       yes      70
-routes/cards.js:15                 idor            VULN       yes      85
-routes/cards.js:23                 idor            KNOWN-MISS no       -
-routes/cards.js:28                 idor            SAFE       no       -
-routes/cards.js:34                 idor            SAFE       no       -
-routes/messages.js:8               idor            VULN       yes      70
-routes/messages.js:14              idor            VULN       yes      70
-routes/messages.js:21              idor            SAFE       no       -
-routes/messages.js:27              idor            SAFE       no       -
-routes/misc.js:7                   idor            SAFE       yes      35
-routes/misc.js:13                  idor            SAFE       no       -
-routes/orders.js:8                 idor            VULN       yes      70
-routes/orders.js:15                idor            VULN       yes      99
-routes/orders.js:22                idor            VULN       yes      85
-routes/orders.js:28                idor            VULN       yes      85
-routes/orders.js:35                idor            SAFE       no       -
-routes/orders.js:42                idor            SAFE       yes      20
-routes/orders.js:49                idor            SAFE       no       -
-routes/posts.ts:9                  idor            VULN       yes      60
-routes/posts.ts:15                 idor            VULN       yes      75
-routes/posts.ts:21                 idor            SAFE       yes      20
-routes/posts.ts:23                 idor            SAFE       yes      25
-routes/posts.ts:28                 idor            SAFE       no       -
-routes/profileController.js:6      idor            VULN       yes      90
-routes/profileController.js:12     idor            SAFE       yes      55
-routes/projects.js:15              idor            VULN       yes      60
-routes/projects.js:22              idor            VULN       yes      60
-routes/projects.js:29              idor            VULN       yes      70
-routes/projects.js:34              idor            VULN       yes      75
-routes/projects.js:40              idor            SAFE       no       -
-routes/projects.js:46              idor            SAFE       no       -
-routes/projects.js:52              idor            SAFE       no       -
-routes/tools.js:13                 sqli            VULN       yes      75
-routes/tools.js:17                 sqli            SAFE       no       -
-routes/tools.js:23                 nosqli          VULN       yes      70
-routes/tools.js:27                 nosqli          SAFE       no       -
-routes/tools.js:33                 cmdi            VULN       yes      80
-routes/tools.js:36                 cmdi            SAFE       no       -
-routes/tools.js:41                 code-injection  VULN       yes      80
-routes/tools.js:44                 code-injection  SAFE       no       -
-routes/tools.js:49                 path-traversal  VULN       yes      70
-routes/tools.js:52                 path-traversal  SAFE       no       -
-routes/tools.js:57                 ssrf            VULN       yes      70
-routes/tools.js:61                 ssrf            SAFE       no       -
-routes/tools.js:67                 open-redirect   VULN       yes      60
-routes/tools.js:70                 open-redirect   SAFE       no       -
-routes/cards.js:9                  sqli            (none)     yes      65
-routes/orders.js:28                nosqli          (none)     yes      60
-routes/projects.js:29              nosqli          (none)     yes      60
-routes/projects.js:52              nosqli          (none)     yes      60
-routes/tools.js:23                 idor            (none)     yes      40
-routes/tools.js:27                 idor            (none)     yes      40
-routes/tools.js:13                 idor            (none)     yes      30
-routes/tools.js:17                 idor            (none)     yes      30
+routes\accounts.js:6               mass-assignment VULN       yes      55
+routes\accounts.js:12              mass-assignment SAFE       no       -
+routes\accounts.js:18              mass-assignment VULN       yes      50
+routes\accounts.js:23              mass-assignment SAFE       no       -
+routes\accounts.js:28              mass-assignment VULN       yes      55
+routes\accounts.js:34              mass-assignment SAFE       no       -
+routes\billing.js:8                idor            VULN       yes      70
+routes\billing.js:14               idor            VULN       yes      85
+routes\billing.js:21               idor            VULN       yes      85
+routes\billing.js:27               idor            VULN       yes      70
+routes\billing.js:33               idor            SAFE       no       -
+routes\billing.js:39               idor            SAFE       yes      20
+routes\billing.js:44               idor            SAFE       no       -
+routes\cards.js:9                  idor            VULN       yes      70
+routes\cards.js:15                 idor            VULN       yes      85
+routes\cards.js:23                 idor            KNOWN-MISS no       -
+routes\cards.js:28                 idor            SAFE       no       -
+routes\cards.js:34                 idor            SAFE       no       -
+routes\messages.js:8               idor            VULN       yes      70
+routes\messages.js:14              idor            VULN       yes      70
+routes\messages.js:21              idor            SAFE       no       -
+routes\messages.js:27              idor            SAFE       no       -
+routes\misc.js:7                   idor            SAFE       yes      35
+routes\misc.js:13                  idor            SAFE       no       -
+routes\orders.js:8                 idor            VULN       yes      70
+routes\orders.js:15                idor            VULN       yes      99
+routes\orders.js:22                idor            VULN       yes      85
+routes\orders.js:28                idor            VULN       yes      85
+routes\orders.js:35                idor            SAFE       no       -
+routes\orders.js:42                idor            SAFE       yes      20
+routes\orders.js:49                idor            SAFE       no       -
+routes\posts.ts:9                  idor            VULN       yes      60
+routes\posts.ts:15                 idor            VULN       yes      75
+routes\posts.ts:21                 idor            SAFE       yes      20
+routes\posts.ts:23                 idor            SAFE       yes      25
+routes\posts.ts:28                 idor            SAFE       no       -
+routes\profileController.js:6      idor            VULN       yes      90
+routes\profileController.js:12     idor            SAFE       yes      55
+routes\projects.js:15              idor            VULN       yes      60
+routes\projects.js:22              idor            VULN       yes      60
+routes\projects.js:29              idor            VULN       yes      70
+routes\projects.js:34              idor            VULN       yes      75
+routes\projects.js:40              idor            SAFE       no       -
+routes\projects.js:46              idor            SAFE       no       -
+routes\projects.js:52              idor            SAFE       no       -
+routes\tools.js:13                 sqli            VULN       yes      75
+routes\tools.js:17                 sqli            SAFE       no       -
+routes\tools.js:23                 nosqli          VULN       yes      70
+routes\tools.js:27                 nosqli          SAFE       no       -
+routes\tools.js:33                 cmdi            VULN       yes      80
+routes\tools.js:36                 cmdi            SAFE       no       -
+routes\tools.js:41                 code-injection  VULN       yes      80
+routes\tools.js:44                 code-injection  SAFE       no       -
+routes\tools.js:49                 path-traversal  VULN       yes      70
+routes\tools.js:52                 path-traversal  SAFE       no       -
+routes\tools.js:57                 ssrf            VULN       yes      70
+routes\tools.js:61                 ssrf            SAFE       no       -
+routes\tools.js:67                 open-redirect   VULN       yes      60
+routes\tools.js:70                 open-redirect   SAFE       no       -
+routes\cards.js:9                  sqli            (none)     yes      65
+routes\orders.js:28                nosqli          (none)     yes      60
+routes\projects.js:29              nosqli          (none)     yes      60
+routes\projects.js:52              nosqli          (none)     yes      60
+routes\orders.js:15                mass-assignment (none)     yes      55
+routes\tools.js:23                 idor            (none)     yes      40
+routes\tools.js:27                 idor            (none)     yes      40
+routes\tools.js:13                 idor            (none)     yes      30
+routes\tools.js:17                 idor            (none)     yes      30
 
-Real bugs caught : 26/26
+Real bugs caught : 29/29
 Known misses     : 1 (real bugs the tool cannot see yet; caught anyway: 0)
-Safe code flagged: 6/26  (scores [20, 20, 20, 25, 35, 55])
+Safe code flagged: 6/29  (scores [20, 20, 20, 25, 35, 55])
 
 class           caught   safe flagged  lowest real vs highest safe
 cmdi            1/1      0/1           80 vs 0  ok
 code-injection  1/1      0/1           80 vs 0  ok
 idor            19/19     6/19          60 vs 55  ok
+mass-assignment 3/3      0/3           50 vs 0  ok
 nosqli          1/1      0/1           70 vs 0  ok
 open-redirect   1/1      0/1           60 vs 0  ok
 path-traversal  1/1      0/1           70 vs 0  ok
@@ -83,4 +92,33 @@ ssrf            1/1      0/1           70 vs 0  ok
 PASS
 
 ## 3. Helpers: python3 tests/test_helpers.py
+ok   repo_name https://github.com/a/b: 'a/b'
+ok   repo_name https://github.com/a/b.git: 'a/b'
+ok   repo_name git@github.com:a/b.git: 'a/b'
+ok   repo_name a/b: 'a/b'
+ok   repo_name https://github.com/a/b/tree/main/src: 'a/b'
+ok   repo_name refuses ../etc: 'refused'
+ok   repo_name refuses a/..: 'refused'
+ok   repo_name refuses -x/y: 'refused'
+ok   repo_name refuses https://example.com/a/b: 'refused'
+ok   repo_name refuses a/b c: 'refused'
+ok   repo_name refuses a: 'refused'
+ok   mw_names: ['protect', "requireRole('admin')", 'security.isAuthorized()']
+ok   authz isOwner: True
+ok   authz requireRole: True
+ok   authz authorize: True
+ok   authz checkPermissions: True
+ok   authz canEdit: True
+ok   authz hasAccess: True
+ok   authz adminOnly: True
+ok   authz security.isAuthorized: False
+ok   authz helmet.frameguard: False
+ok   authz cors: False
+ok   authz protect: False
+ok   authz morgan: False
+ok   authn protect: True
+ok   authn isAuthenticated: True
+ok   authn passport.authenticate: True
+ok   authn security.isAuthorized: True
+ok   authn cors: False
 PASS

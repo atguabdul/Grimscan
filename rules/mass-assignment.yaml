@@ -1,0 +1,70 @@
+rules:
+  - id: mass-assignment-request-body-to-model
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Writing the whole request body lets clients overwrite protected fields such as role.
+      Copy only allowed fields (e.g. const { name, email } = req.body), use _.pick,
+      or validate with a schema that rejects or strips unknown fields and write its result.
+    metadata:
+      bug-class: mass-assignment
+      title: Mass assignment (whole request body written to a model)
+      cwe: "CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"
+      base-confidence: 50
+      teaching-note: >-
+        Send extra fields the form does not have, like "role":"admin",
+        "isAdmin":true, "balance":99999 or another user's "userId", then read
+        the record back and see which fields were saved.
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.body
+          - pattern: request.body
+        exact: true
+    pattern-sanitizers:
+      # Selecting a field from the body or an alias drops whole-object taint.
+      - patterns:
+          - pattern-either:
+              - pattern: $OBJ.$FIELD
+              - pattern: $OBJ[$KEY]
+          - pattern-not: req.body
+          - pattern-not: request.body
+        exact: true
+      # A name destructured out of the body is a single field, not the whole body.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  const {..., $X, ...} = $SRC;
+                  ...
+              - pattern-inside: |
+                  let {..., $X, ...} = $SRC;
+                  ...
+              - pattern-inside: |
+                  var {..., $X, ...} = $SRC;
+                  ...
+          - pattern: $X
+      - pattern-either:
+          - pattern: _.pick(...)
+          - pattern: $SCHEMA.parse(...)
+          - pattern: matchedData(...)
+          - pattern: 'plainToInstance($TYPE, $INPUT, { ..., excludeExtraneousValues: true, ... })'
+        exact: true
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $MODEL.create($DATA, ...)
+              - pattern: new $MODEL($DATA, ...)
+              - pattern: $MODEL.build($DATA, ...)
+              - pattern: $MODEL.insertMany($DATA, ...)
+              - pattern: $MODEL.update($DATA, ...)
+              - pattern: $MODEL.update($QUERY, $DATA, ...)
+              - pattern: $MODEL.findByIdAndUpdate($ID, $DATA, ...)
+              - pattern: $MODEL.findOneAndUpdate($QUERY, $DATA, ...)
+              - pattern: $MODEL.updateOne($QUERY, $DATA, ...)
+              - pattern: $MODEL.updateMany($QUERY, $DATA, ...)
+              - pattern: Object.assign($TARGET, ..., $DATA, ...)
+              - pattern: $OBJ.set($DATA, ...)
+              - pattern: _.merge($TARGET, ..., $DATA, ...)
+              - pattern: _.extend($TARGET, ..., $DATA, ...)
+              - pattern: _.assign($TARGET, ..., $DATA, ...)
+          - focus-metavariable: $DATA
