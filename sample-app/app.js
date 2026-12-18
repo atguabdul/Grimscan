@@ -10,6 +10,7 @@ const cards = require('./routes/cards');
 const posts = require('./routes/posts');
 const tools = require('./routes/tools');
 const accounts = require('./routes/accounts');
+const settings = require('./routes/settings');
 
 const app = express();
 app.use(express.json());
@@ -21,6 +22,7 @@ app.use('/api/projects', projects);
 app.use('/api/wallet', cards);
 app.use('/api/tools', tools);
 app.use('/api/accounts', accounts);
+app.use('/api/settings', settings);
 
 // Controller-style routes: the handler lives in another file.
 app.get('/api/profiles/:userId', protect, profileController.getProfile);

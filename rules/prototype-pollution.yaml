@@ -1,0 +1,155 @@
+rules:
+  - id: prototype-pollution-deep-merge-request
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Request data can select inherited properties during a deep merge or path update.
+      Use a patched library and reject __proto__, constructor and prototype at every
+      level of the input and in every path segment.
+    metadata:
+      bug-class: prototype-pollution
+      title: Prototype pollution through a deep merge or path helper
+      cwe: "CWE-1321: Prototype Pollution"
+      base-confidence: 55
+      teaching-note: >-
+        In your own lab, send {"__proto__":{"polluted":"yes"}} (or a path like
+        __proto__.polluted / constructor.prototype.polluted), then check whether
+        ({}).polluted is "yes" in a later request.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: req.body
+          - pattern: req.query
+          - pattern: req.params
+          - pattern: request.body
+          - pattern: request.query
+          - pattern: request.params
+        exact: true
+    pattern-sanitizers:
+      - pattern: JSON.parse($TEXT, $REVIVER)
+        exact: true
+      - patterns:
+          - pattern-either:
+              - pattern: $FUNC(...)
+              - pattern: $OBJ.$FUNC(...)
+          - metavariable-regex: {metavariable: $FUNC, regex: '(?i).*sanitize'}
+        exact: true
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: _.merge($TARGET, ..., $DATA, ...)
+              - pattern: _.mergeWith($TARGET, ..., $DATA, ...)
+              - pattern: _.defaultsDeep($TARGET, ..., $DATA, ...)
+              - pattern: lodash.merge($TARGET, ..., $DATA, ...)
+              - pattern: merge($TARGET, ..., $DATA, ...)
+              - pattern: deepmerge($TARGET, ..., $DATA, ...)
+              - pattern: deepExtend($TARGET, ..., $DATA, ...)
+              - pattern: extend(true, $TARGET, ..., $DATA, ...)
+              - pattern: $.extend(true, $TARGET, ..., $DATA, ...)
+              - pattern: jsonpatch.apply($TARGET, $DATA, ...)
+              - pattern: jsonpatch.applyPatch($TARGET, $DATA, ...)
+              - pattern: jsonPatch.apply($TARGET, $DATA, ...)
+          - focus-metavariable: $DATA
+      # Only the path (or array of paths) selects properties, not the value.
+      - patterns:
+          - pattern-either:
+              - pattern: _.zipObjectDeep($PATH, ...)
+              - pattern: _.set($TARGET, $PATH, $VALUE, ...)
+              - pattern: _.setWith($TARGET, $PATH, $VALUE, ...)
+              - pattern: dotProp.set($TARGET, $PATH, $VALUE, ...)
+              - pattern: dotProp.setProperty($TARGET, $PATH, $VALUE, ...)
+              - pattern: objectPath.set($TARGET, $PATH, $VALUE, ...)
+              - pattern: setValue($TARGET, $PATH, $VALUE, ...)
+              - pattern: require('dot-prop').set($TARGET, $PATH, $VALUE, ...)
+          - focus-metavariable: $PATH
+
+  - id: prototype-pollution-computed-key-assignment
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Two request keys can redirect this write to an inherited object.
+      Reject __proto__, constructor and prototype for both keys and use
+      Object.create(null) or Map for each dictionary.
+    metadata:
+      bug-class: prototype-pollution
+      title: Prototype pollution through nested computed keys
+      cwe: "CWE-1321: Prototype Pollution"
+      base-confidence: 50
+      teaching-note: >-
+        In your own lab, send {"__proto__":{"polluted":"yes"}} (or a path like
+        __proto__.polluted / constructor.prototype.polluted), then check whether
+        ({}).polluted is "yes" in a later request.
+    patterns:
+      - pattern: $TARGET[$FIRST][$SECOND] = $VALUE
+      # Require independent evidence for each key, including destructured names.
+      - pattern-either:
+          - patterns:
+              - pattern: $TARGET[$FIRST][$SECOND] = $VALUE
+              - metavariable-regex:
+                  metavariable: $FIRST
+                  regex: '^(req|request)\.(body|query|params)(\.|\[)'
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      const {..., $FIRST, ...} = $SRCFIRST;
+                      ...
+                  - pattern-inside: |
+                      const $FIRST = $SRCFIRST.$FIELDFIRST;
+                      ...
+              - metavariable-regex:
+                  metavariable: $SRCFIRST
+                  regex: '^(req|request)\.(body|query|params)$'
+      - pattern-either:
+          - patterns:
+              - pattern: $TARGET[$FIRST][$SECOND] = $VALUE
+              - metavariable-regex:
+                  metavariable: $SECOND
+                  regex: '^(req|request)\.(body|query|params)(\.|\[)'
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      const {..., $SECOND, ...} = $SRCSECOND;
+                      ...
+                  - pattern-inside: |
+                      const $SECOND = $SRCSECOND.$FIELDSECOND;
+                      ...
+              - metavariable-regex:
+                  metavariable: $SRCSECOND
+                  regex: '^(req|request)\.(body|query|params)$'
+      - pattern-not-inside: |
+          const $TARGET = Object.create(null);
+          ...
+      - pattern-not-inside: |
+          const $TARGET = new Map(...);
+          ...
+      - pattern-not-inside: |
+          if ($FIRST === "__proto__") ...
+          ...
+      - pattern-not-inside: |
+          if ($FIRST === "__proto__" || ...) ...
+          ...
+      - pattern-not-inside: |
+          if (["__proto__", "constructor", "prototype"].includes($FIRST)) ...
+          ...
+      - pattern-not-inside: |
+          if ($SECOND === "__proto__") ...
+          ...
+      - pattern-not-inside: |
+          if ($SECOND === "__proto__" || ...) ...
+          ...
+      - pattern-not-inside: |
+          if (["__proto__", "constructor", "prototype"].includes($SECOND)) ...
+          ...
+      - pattern-not-inside: |
+          if (!Object.prototype.hasOwnProperty.call($TARGET, $FIRST)) ...
+          ...
+      - pattern-not-inside: |
+          if (!$TARGET.hasOwnProperty($FIRST)) ...
+          ...
+      - pattern-not-inside: |
+          if (!Object.hasOwn($TARGET, $FIRST)) ...
+          ...
+      - pattern-not-inside: |
+          if (Object.prototype.hasOwnProperty.call($TARGET, $FIRST)) { ... }
+      - pattern-not-inside: |
+          if ($TARGET.hasOwnProperty($FIRST)) { ... }

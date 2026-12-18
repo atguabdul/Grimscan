@@ -1,7 +1,7 @@
-# nodehound test run 2026-12-18 15:45 UTC, semgrep 1.190.0
+# nodehound test run 2026-12-18 15:49 UTC, semgrep 1.190.0
 
 ## 1. Rule tests: semgrep --test --config rules/ tests/rules/
-11/11: ✓ All tests passed
+13/13: ✓ All tests passed
 No tests for fixes found.
 
 ## 2. Sample app: python3 tests/run_tests.py
@@ -51,6 +51,12 @@ routes\projects.js:34              idor            VULN       yes      75
 routes\projects.js:40              idor            SAFE       no       -
 routes\projects.js:46              idor            SAFE       no       -
 routes\projects.js:52              idor            SAFE       no       -
+routes\settings.js:6               prototype-pollution VULN       yes      60
+routes\settings.js:12              prototype-pollution SAFE       no       -
+routes\settings.js:18              prototype-pollution VULN       yes      60
+routes\settings.js:24              prototype-pollution SAFE       no       -
+routes\settings.js:30              prototype-pollution VULN       yes      55
+routes\settings.js:38              prototype-pollution SAFE       no       -
 routes\tools.js:13                 sqli            VULN       yes      75
 routes\tools.js:17                 sqli            SAFE       no       -
 routes\tools.js:23                 nosqli          VULN       yes      70
@@ -75,9 +81,9 @@ routes\tools.js:27                 idor            (none)     yes      40
 routes\tools.js:13                 idor            (none)     yes      30
 routes\tools.js:17                 idor            (none)     yes      30
 
-Real bugs caught : 29/29
+Real bugs caught : 32/32
 Known misses     : 1 (real bugs the tool cannot see yet; caught anyway: 0)
-Safe code flagged: 6/29  (scores [20, 20, 20, 25, 35, 55])
+Safe code flagged: 6/32  (scores [20, 20, 20, 25, 35, 55])
 
 class           caught   safe flagged  lowest real vs highest safe
 cmdi            1/1      0/1           80 vs 0  ok
@@ -87,6 +93,7 @@ mass-assignment 3/3      0/3           50 vs 0  ok
 nosqli          1/1      0/1           70 vs 0  ok
 open-redirect   1/1      0/1           60 vs 0  ok
 path-traversal  1/1      0/1           70 vs 0  ok
+prototype-pollution 3/3      0/3           55 vs 0  ok
 sqli            1/1      0/1           75 vs 0  ok
 ssrf            1/1      0/1           70 vs 0  ok
 PASS

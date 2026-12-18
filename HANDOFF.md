@@ -66,6 +66,7 @@ Save the output with the latest run in `tests/last_run.txt`.
 | ssrf | files-and-requests.yaml | (same file) | 1/1, 0/1, 70 vs - |
 | open-redirect | files-and-requests.yaml | (same file) | 1/1, 0/1, 60 vs - |
 | mass-assignment | mass-assignment.yaml | 15 / 9 | 3/3, 0/3, 50 vs - |
+| prototype-pollution (2 rules) | prototype-pollution.yaml | 18 / 11 | 3/3, 0/3, 55 vs - |
 
 Known miss (on purpose): an IDOR where the DB call is in a helper in another
 file. Semgrep OSS only follows data inside one function.
@@ -110,7 +111,7 @@ Useful facts learned along the way:
 3. **Mass assignment** (DONE, rules/mass-assignment.yaml): `Model.create(req.body)`,
    `Object.assign(user, req.body)`, `user.set(req.body)`,
    `findByIdAndUpdate(id, req.body)` with no field picking.
-4. **Prototype pollution** (not written): recursive merge or set-by-path on
+4. **Prototype pollution** (DONE, rules/prototype-pollution.yaml): recursive merge or set-by-path on
    request data, `obj[key1][key2] = value` with keys from the request, old
    lodash `merge`/`set`/`defaultsDeep`.
 5. **JWT problems** (not written): `jwt.decode` used as if it verified,
