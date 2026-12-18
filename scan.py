@@ -45,17 +45,18 @@ EXCLUDES = [
 
 # Ways an Express app says "this is the logged-in user".
 IDENTITY = re.compile(
-    r"\b(req|request)\s*\.\s*(user|session|auth|userId|currentUser|account)\b"
-    r"|\bres\s*\.\s*locals\s*\.\s*(user|userId|account)\b"
+    r"\b(?:req|request)\s*\??\.\s*(?:user|session|auth|userId|currentUser|account)\b"
+    r"|\bres\s*\??\.\s*locals\s*\??\.\s*(?:user|userId|account)\b"
 )
-# An identity value being COMPARED with something = a likely ownership check.
+OWNER = rf"(?:{IDENTITY.pattern})"
 OWNERSHIP_COMPARE = re.compile(
-    r"(===|!==|==|!=)\s*[^;\n]{0,60}\b(req|request)\.(user|session|auth|userId|currentUser)\b"
-    r"|\b(req|request)\.(user|session|auth|userId|currentUser)\b[\w.\[\]'\"()]*\s*(===|!==|==|!=)"
-    r"|\.equals\(\s*(req|request)\.(user|session)"
-    r"|\b(req|request)\.(user|session)[\w.]*\.equals\("
+    rf"[!=]==?\s*[^;\n]{{0,60}}{OWNER}"
+    rf"|{OWNER}(?:\?\.|[\w.\[\]'\"()])*\s*(?:[!=]==?|\.equals\()"
+    rf"|\.equals\(\s*{OWNER}"
     r"|\b(ensureOwner|checkOwner|assertOwner|isOwner|canAccess|authorize|checkPermission|can)\s*\("
-    r"|\bres\.locals\.user[\w.]*\s*(===|!==|==|!=)"
+)
+CREDENTIAL_PARAM = re.compile(
+    r"(?i):(?:api_?key|(?:access_?)?token|secret|key|hash|signature|code|uuid|share_?id|slug-with-token)\b"
 )
 ROLE_CHECK = re.compile(r"\b(isAdmin|is_admin|role|roles|permissions?|scopes?)\b")
 # Middleware names that mean "you must be logged in" (authentication only).
@@ -228,6 +229,7 @@ class FileCache:
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.cache = {}
+        self.express_versions = {}
 
     def lines(self, path):
         if path not in self.cache:
@@ -296,6 +298,16 @@ def mw_names(args):
     return out
 
 
+def match_text(files, result):
+    """Read just the matched expression, even for multiple calls on one line."""
+    start, end = result["start"], result["end"]
+    lines = files.lines(result["path"])[start["line"] - 1:end["line"]]
+    if lines:
+        lines[-1] = lines[-1][:end.get("col", len(lines[-1]) + 1) - 1]
+        lines[0] = lines[0][start.get("col", 1) - 1:]
+    return "\n".join(lines)
+
+
 def build_context(results, files, root):
     handlers, routes = [], []
     for r in results:
@@ -321,10 +333,12 @@ def build_context(results, files, root):
                            "route": "", "middleware": mw_names(args), "last": "", "text": "", "args": args})
         elif cid == "idor-context-route":
             s, e = r["start"]["line"], r["end"]["line"]
-            txt = files.text(path, s, e)
+            txt = match_text(files, r)
             args = split_args(txt)
             verb_m = re.search(r"\.(get|post|put|patch|delete|all|use)\s*\(", txt)
             routes.append({"path": path, "start": s, "end": e,
+                           "col": r["start"].get("col", 1),
+                           "end_col": r["end"].get("col", float("inf")),
                            "verb": verb_m.group(1).upper() if verb_m else "?",
                            "route": args[0].strip("'\"`") if args else "?",
                            "middleware": mw_names(args[1:-1]) if len(args) > 2 else [],
@@ -373,7 +387,9 @@ def route_for(f, handler, routes):
 
 def _route_for(f, handler, routes):
     # inline handler: the route call contains the finding
-    inline = [r for r in routes if r["path"] == f["path"] and r["start"] <= f["line"] <= r["end"]]
+    inline = [r for r in routes if r["path"] == f["path"] and r["start"] <= f["line"] <= r["end"]
+              and (f["line"] != r["start"] or f.get("col", 1) >= r.get("col", 1))
+              and (f["line"] != r["end"] or f.get("col", 1) < r.get("end_col", float("inf")))]
     if inline:
         return min(inline, key=lambda r: r["end"] - r["start"])
     # controller handler: a route anywhere that names the handler as its last argument
@@ -385,7 +401,81 @@ def _route_for(f, handler, routes):
     return None
 
 
-def score(f, handler, route, files):
+def auth_body_fields(text):
+    if not re.search(r"\b(?:jwt\.(?:verify|decode)|verifyToken|decodeToken|jwtDecode|decodeJWT)\s*\("
+                     r"|\bdecode\s*\(\s*token\b|\b(?:req|request)\.user\b", text, re.I):
+        return set()
+    return set(re.findall(r"\b(?:req|request)\.body\.(\w+)\s*=(?!=|>)", text))
+
+
+def request_sources(text, sink):
+    """Resolve simple local bindings used in this sink, including destructuring."""
+    source = r"\b(?:req|request)\.(body|query|params)\b(?:\.(\w+))?"
+    found = set(re.findall(source, sink))
+    bindings = {}
+    for m in re.finditer(r"\b(?:const|let|var)\s+(\w+|\{[^{}]+\})\s*=\s*" + source, text):
+        target, kind, field = m.groups()
+        if target.startswith("{"):
+            for part in target[1:-1].split(","):
+                key, _, alias = part.partition(":")
+                bindings[(alias or key).strip()] = (kind, field or key.strip())
+        else:
+            bindings[target] = (kind, field or "")
+    for name, attr in re.findall(r"(?<![\w.])(\w+)(?:\.(\w+))?\b(?!\s*:)", sink):
+        if name in bindings:
+            kind, field = bindings[name]
+            found.add((kind, field or attr))
+    return found
+
+
+def validated_columns(text):
+    clean = r"(?:\w+\.)*(?:normali[sz]e|validate|pick)\w*\s*\("
+    if re.search(r"Object\.keys\(\s*" + clean, text, re.I):
+        return True
+    names = re.findall(r"\b(\w+)\s*=\s*(?:await\s+)?" + clean, text, re.I)
+    return any(re.search(rf"Object\.keys\(\s*{name}\s*\)", text) for name in names)
+
+
+def checked_path(text, sink):
+    value = r"([\w.]+)"
+    checks = (r"(?:/\^(?:\\.|[^/\n])*\$/[iu]*\.test|[\w.]+\.(?:has|includes)|path\.basename)"
+              r"\(\s*" + value + r"\s*[,)]")
+    checked = set(re.findall(checks, text))
+    for name, key in re.findall(r"\b(\w+)\s*=\s*[\w.]+\.get\(\s*" + value + r"\s*\)", text):
+        if re.search(rf"if\s*\(\s*!\s*{name}\s*\)\s*\{{?[^;]{{0,100}}\b404\b", text):
+            checked.update((name, key))
+    checked.update(re.findall(r"if\s*\(\s*!\s*[\w.]+\.get\(\s*" + value +
+                              r"\s*\)\s*\)\s*\{?[^;]{0,100}\b404\b", text))
+    for name, expr in re.findall(r"\b(?:const|let|var)\s+(\w+)\s*=\s*([^;\n]+)", text):
+        if any(re.search(rf"(?<![\w.]){re.escape(v)}\b", expr) for v in checked):
+            checked.add(name)
+    return any(re.search(rf"(?<![\w.]){re.escape(v)}\b", sink) for v in checked)
+
+
+def express5(path, files):
+    """Stop at the nearest package, even when it does not declare Express."""
+    for directory in Path(path).resolve().parents:
+        if directory != files.root and files.root not in directory.parents:
+            break
+        package = directory / "package.json"
+        if package not in files.express_versions:
+            version = None
+            if package.is_file():
+                try:
+                    data = json.loads("\n".join(files.lines(package)))
+                    version = next((data[k]["express"] for k in
+                                    ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+                                    if isinstance(data.get(k), dict) and "express" in data[k]), "")
+                except (ValueError, AttributeError):
+                    version = ""
+                version = bool(re.match(r"^\s*(?:[~^=]|>=)?\s*5(?:\.|\s|$)", str(version)))
+            files.express_versions[package] = version
+        if files.express_versions[package] is not None:
+            return files.express_versions[package]
+    return False
+
+
+def score(f, handler, route, files, trusted_fields=()):
     """Return (confidence, reasons). Each reason teaches why the score moved."""
     reasons = []
     conf = max(RULE_BASE.get(rid, 40) for rid in f["rules"])
@@ -398,6 +488,17 @@ def score(f, handler, route, files):
 
     code = f["code"]
     htext = files.text(f["path"], handler["start"], handler["end"]) if handler else code
+
+    if trusted_fields:
+        sink = f.get("sink", code)
+        if re.search(r"\.(?:findById\w*|findOne\w*|updateOne|deleteOne)\(", sink):
+            sink = next(iter(split_args(sink)), sink)
+        sources = request_sources(htext, sink)
+        if len(sources) == 1:
+            kind, field = sources.pop()
+            if kind == "body" and field in trusted_fields:
+                conf -= 40
+                reasons.append(("-", f"auth middleware sets req.body.{field} from the token"))
 
     if WRITE_METHOD.search(code):
         conf += 15
@@ -477,7 +578,14 @@ def score_generic(f, handler, route, files):
         reasons.append(("?", "the value comes from a header or cookie: check whether an attacker can set it"))
 
     san = CLASS_SANITIZER.get(cls)
-    if san and san.search(htext):
+    sink = f.get("sink", code)
+    if cls == "sqli" and validated_columns(htext):
+        conf -= 20
+        reasons.append(("-", "the handler builds column names from a validated or filtered object"))
+    if cls == "nosqli" and {k for k, _ in request_sources(htext, sink)} == {"query"} and express5(f["path"], files):
+        conf -= 20
+        reasons.append(("-", "Express 5 parses query strings as plain strings, so ?x[$ne]= does not make an object (JSON bodies still can)"))
+    if (san and san.search(htext)) or (cls == "path-traversal" and checked_path(htext, sink)):
         conf -= 25
         reasons.append(("-", "the handler seems to check or clean the value: read that check, it may be weak or bypassable"))
 
@@ -575,7 +683,7 @@ def guarded_mounts(route, entries, uses):
 
 def score_missing_auth(verb, path, middleware, handler, filename):
     """Return a score and reasons, or None for public or apparently protected routes."""
-    if verb not in ("POST", "PUT", "PATCH", "DELETE", "ALL") or PUBLIC_ROUTE.search(path):
+    if verb not in ("POST", "PUT", "PATCH", "DELETE", "ALL") or PUBLIC_ROUTE.search(re.sub(r":[\w-]+", "", path)):
         return None
     mw_text = " ".join(m.split("(")[0] for m in middleware)
     if AUTH_LIKE.search(mw_text) or IDENTITY.search(handler) or AUTHN_CALL.search(handler):
@@ -586,6 +694,9 @@ def score_missing_auth(verb, path, middleware, handler, filename):
     if verb in ("DELETE", "PUT", "PATCH"):
         conf += 10
         reasons.append(("+", f"{verb} can change or remove existing data"))
+    if CREDENTIAL_PARAM.search(path):
+        conf -= 25
+        reasons.append(("-", "the URL itself carries a key or token: check how it is validated"))
     if SENSITIVE.search(path + " " + handler):
         conf += 10
         reasons.append(("+", "the route or handler mentions sensitive data"))
@@ -604,6 +715,9 @@ def level(c):
 
 def analyse(repo, root, results, files):
     handlers, routes = build_context(results, files, root)
+    trusted_fields = set()
+    for h in handlers:
+        trusted_fields.update(auth_body_fields(files.text(h["path"], h["start"], h["end"])))
     merged = {}
     for r in results:
         cid = r["check_id"].split(".")[-1]
@@ -613,9 +727,16 @@ def analyse(repo, root, results, files):
             continue
         key = (r["path"], r["start"]["line"], cls)
         f = merged.setdefault(key, {"path": r["path"], "line": r["start"]["line"],
-                                    "end_line": r["end"]["line"], "rules": [], "bases": [],
+                                    "end_line": r["end"]["line"], "col": r["start"].get("col", 1), "rules": [], "bases": [],
                                     "class": cls, "title": meta.get("title", cls),
                                     "message": r["extra"].get("message", "")})
+        # Keep the focused expression separate from the full report lines.
+        expression = match_text(files, r)
+        if f["class"] == "idor":
+            # The owner-key rule can also match just a property of this call.
+            f["sink"] = max(f.get("sink", ""), expression, key=len)
+        else:
+            f["sink"] = f.get("sink", "") + expression + "\n"
         if cid not in f["rules"]:
             f["rules"].append(cid)
             f["bases"].append(int(meta.get("base-confidence", RULE_BASE.get(cid, 45))))
@@ -625,7 +746,7 @@ def analyse(repo, root, results, files):
         h = enclosing_handler(f, handlers)
         rt = route_for(f, h, routes)
         if f["class"] == "idor":
-            conf, reasons = score(f, h, rt, files)
+            conf, reasons = score(f, h, rt, files, trusted_fields)
         else:
             conf, reasons = score_generic(f, h, rt, files)
         scored.append((f, h, rt, conf, reasons))
@@ -665,8 +786,17 @@ def analyse(repo, root, results, files):
                  "rules": ["missing-auth-route"], "code": rt["text"]}
             scored.append((f, h, rt, *result))
 
+    boosts = {"missing-auth": 20, "idor": 10}
+    paired = {}
+    for f, _, rt, _, _ in scored:
+        if rt and f["class"] in boosts:
+            paired.setdefault((rt["path"], rt["start"], rt["col"]), set()).add(f["class"])
+
     out = []
     for f, h, rt, conf, reasons in scored:
+        if rt and f["class"] in boosts and paired[rt["path"], rt["start"], rt["col"]] == boosts.keys():
+            conf = min(99, conf + boosts[f["class"]])
+            reasons.append(("+", "no login check AND the record is picked by an id from the request: anyone can act on any user's data"))
         lines = files.lines(f["path"])
         ctx_start = max(1, f["line"] - 3)
         ctx_end = min(len(lines), f["end_line"] + 3)

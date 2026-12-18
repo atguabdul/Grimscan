@@ -55,6 +55,18 @@ rules:
         - pattern: $X.escapeId(...)
         - pattern: $X.format(...)
         - pattern: format(...)
+        # Placeholder lists like ${ids.map(() => '?').join(',')} are safe. Column lists
+        # like ${cols.map(c => `${c} = ?`)} are NOT: column names from request keys are injectable.
+        - patterns:
+            - pattern: $ITEMS.map($BUILD).join($SEP)
+            - metavariable-regex:
+                metavariable: $SEP
+                regex: |-
+                  ^['"`],\s*['"`]$
+            - metavariable-regex:
+                metavariable: $BUILD
+                regex: |-
+                  ^(?:\(\s*\w*\s*\)|\w+)\s*=>\s*['"`]\?['"`]$
   pattern-sinks:
     - patterns:
         - pattern-either:

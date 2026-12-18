@@ -1,6 +1,7 @@
-# nodehound test run 2026-12-18 16:24 UTC, semgrep 1.190.0
+# nodehound test run 2026-12-18 16:35 UTC, semgrep 1.190.0
 
 ## 1. Rule tests: python3 tests/run_rule_tests.py (semgrep --test, checked for skipped files)
+(attempt 1: a semgrep worker crashed, retrying)
 17/17: ✓ All tests passed
 No tests for fixes found.
 
@@ -64,10 +65,17 @@ routes\projects.js:46              idor            SAFE       no       -
 routes\projects.js:52              idor            SAFE       no       -
 routes\public.js:5                 missing-auth    VULN       yes      55
 routes\public.js:10                missing-auth    VULN       yes      65
-routes\public.js:15                missing-auth    VULN       yes      65
+routes\public.js:15                missing-auth    VULN       yes      85
 routes\public.js:20                missing-auth    SAFE       no       -
 routes\public.js:24                missing-auth    SAFE       no       -
 routes\public.js:29                missing-auth    SAFE       no       -
+routes\ranking.js:4                missing-auth    VULN       yes      85
+routes\ranking.js:5                idor            VULN       yes      65
+routes\ranking.js:14               idor            SAFE       yes      20
+routes\ranking.js:17               missing-auth    SAFE       yes      30
+routes\ranking.js:29               idor            SAFE       yes      45
+routes\ranking.js:34               sqli            SAFE       no       -
+routes\ranking.js:40               path-traversal  SAFE       yes      40
 routes\session.js:7                jwt             VULN       yes      70
 routes\session.js:12               jwt             SAFE       no       -
 routes\session.js:17               jwt             VULN       yes      60
@@ -96,36 +104,39 @@ routes\tools.js:57                 ssrf            VULN       yes      70
 routes\tools.js:61                 ssrf            SAFE       no       -
 routes\tools.js:67                 open-redirect   VULN       yes      60
 routes\tools.js:70                 open-redirect   SAFE       no       -
+routes\public.js:16                idor            (none)     yes      70
 routes\cards.js:9                  sqli            (none)     yes      65
 routes\orders.js:28                nosqli          (none)     yes      60
 routes\projects.js:29              nosqli          (none)     yes      60
 routes\projects.js:52              nosqli          (none)     yes      60
-routes\public.js:16                idor            (none)     yes      60
 routes\orders.js:15                mass-assignment (none)     yes      55
+routes\ranking.js:34               idor            (none)     yes      55
+express5\routes.js:4               nosqli          (none)     yes      50
 routes\tools.js:40                 missing-auth    (none)     yes      45
 routes\tools.js:43                 missing-auth    (none)     yes      45
 routes\tools.js:23                 idor            (none)     yes      40
 routes\tools.js:27                 idor            (none)     yes      40
+express5\routes.js:4               idor            (none)     yes      30
 routes\tools.js:13                 idor            (none)     yes      30
 routes\tools.js:17                 idor            (none)     yes      30
 middleware.js:6                    jwt             (none)     yes      15
 
-Real bugs caught : 41/41
+Real bugs caught : 43/43
 Known misses     : 1 (real bugs the tool cannot see yet; caught anyway: 0)
-Safe code flagged: 6/45  (scores [20, 20, 20, 25, 35, 55])
+Safe code flagged: 10/50  (scores [20, 20, 20, 20, 25, 30, 35, 40, 45, 55])
 
 class           caught   safe flagged  lowest real vs highest safe
 cmdi            1/1      0/1           80 vs 0  ok
 code-injection  1/1      0/1           80 vs 0  ok
-idor            19/19     6/19          60 vs 55  ok
+idor            20/20     8/21          60 vs 55  ok
 jwt             4/4      0/4           55 vs 0  ok
 mass-assignment 3/3      0/3           50 vs 0  ok
-missing-auth    5/5      0/9           55 vs 0  ok
+missing-auth    6/6      1/10          55 vs 30  ok
 nosqli          1/1      0/1           70 vs 0  ok
 open-redirect   1/1      0/1           60 vs 0  ok
-path-traversal  1/1      0/1           70 vs 0  ok
+path-traversal  1/1      1/2           70 vs 40  ok
 prototype-pollution 3/3      0/3           55 vs 0  ok
-sqli            1/1      0/1           75 vs 0  ok
+sqli            1/1      0/2           75 vs 0  ok
 ssrf            1/1      0/1           70 vs 0  ok
 PASS
 
@@ -206,4 +217,69 @@ ok   prefix boundary: []
 ok   public webhook: None
 ok   handler verifies token: None
 ok   sensitive admin write in demo: 20
+ok   req.user?.githubId: True
+ok   req.user?.githubId !== id: True
+ok   id === req.user?.githubId: True
+ok   req.user?.id: True
+ok   req.user?.id !== id: True
+ok   id === req.user?.id: True
+ok   req.session?.userId: True
+ok   req.session?.userId !== id: True
+ok   id === req.session?.userId: True
+ok   res.locals?.user?.id: True
+ok   res.locals?.user?.id !== id: True
+ok   id === res.locals?.user?.id: True
+ok   optional read alone: False
+ok   apikey: 30
+ok   apiKey: 30
+ok   api_key: 30
+ok   token: 30
+ok   accessToken: 30
+ok   secret: 30
+ok   key: 30
+ok   hash: 20
+ok   signature: 20
+ok   code: 20
+ok   uuid: 20
+ok   shareId: 20
+ok   slug-with-token: 30
+ok   keyboard: 55
+ok   jwt.verify(t, k): {'uid'}
+ok   verifyToken(t): {'uid'}
+ok   jwt.decode(t): {'uid'}
+ok   decodeToken(t): {'uid'}
+ok   req.user: {'uid'}
+ok   comparison: set()
+ok   ordinary assignment: set()
+ok   local id: {('body', 'userId')}
+ok   query alias: {('query', 'name')}
+ok   mixed: {('body', 'y'), ('query', 'x')}
+ok   normalise: True
+ok   normalizeFields: True
+ok   validate: True
+ok   _.pick: True
+ok   copy: False
+ok   different object: False
+ok   /^[a-z]+$/.test(name): True
+ok   other value: False
+ok   files.has(name): True
+ok   other value: False
+ok   files.includes(name): True
+ok   other value: False
+ok   path.basename(name): True
+ok   other value: False
+ok   const file = files.get(name); if (!file) return res.sendStatus(404): True
+ok   other value: False
+ok   no rejection: False
+ok   unanchored: False
+ok   ^5.0.0: True
+ok   5.x: True
+ok   >=5: True
+ok   ^4.2: False
+ok   50.0.1: False
+ok   nearest wins: False
+ok   paired registration: 20
+ok   paired IDOR: 65
+ok   Express 5 query: 40
+ok   Express 5 body: 60
 PASS

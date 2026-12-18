@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Small checks for scan.py's helper functions.   python3 tests/test_helpers.py"""
 import importlib.util
+import tempfile
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("scan", Path(__file__).resolve().parent.parent / "scan.py")
@@ -82,6 +83,66 @@ check("public webhook", scan.score_missing_auth("POST", "/api/WebHooks", [], "",
 check("handler verifies token", scan.score_missing_auth("ALL", "/items", [], "jwt.verify(token, key)", "app.js"), None)
 check("sensitive admin write in demo",
       scan.score_missing_auth("PATCH", "/admin/orders", [], "", "demo/routes.js")[0], 20)
+
+for identity in ("req.user?.githubId", "req.user?.id", "req.session?.userId", "res.locals?.user?.id"):
+    check(identity, bool(scan.IDENTITY.search(identity)), True)
+    for comparison in (identity + " !== id", "id === " + identity):
+        check(comparison, bool(scan.OWNERSHIP_COMPARE.search("const id = parseInt(req.params.id, 10); " + comparison)), True)
+check("optional read alone", bool(scan.OWNERSHIP_COMPARE.search("req.user?.id")), False)
+for param in ("apikey", "apiKey", "api_key", "token", "accessToken", "secret", "key", "hash",
+              "signature", "code", "uuid", "shareId", "slug-with-token", "keyboard"):
+    baseline = scan.score_missing_auth("POST", "/send/" + param + "Value", [], "", "app.js")[0]
+    check(param, scan.score_missing_auth("POST", "/send/:" + param, [], "", "app.js")[0],
+          baseline if param == "keyboard" else baseline - 25)
+
+for source in ("jwt.verify(t, k)", "verifyToken(t)", "jwt.decode(t)", "decodeToken(t)", "req.user"):
+    check(source, scan.auth_body_fields("const u = " + source + "; req.body.uid = u.id;"), {"uid"})
+check("comparison", scan.auth_body_fields("req.body.uid === req.user.id"), set())
+check("ordinary assignment", scan.auth_body_fields("req.body.uid = id"), set())
+check("local id", scan.request_sources("const {userId: id} = req.body;", "User.findById(id)"), {("body", "userId")})
+check("query alias", scan.request_sources("const x = request.query.name;", "{name: x}"), {("query", "name")})
+check("mixed", scan.request_sources("", "[req.query.x, req.body.y]"), {("query", "x"), ("body", "y")})
+for fn in ("normalise", "normalizeFields", "validate", "_.pick", "copy"):
+    check(fn, scan.validated_columns(f"const x = {fn}(req.body); Object.keys(x)"), fn != "copy")
+check("different object", scan.validated_columns("const x = pick(y); Object.keys(y)"), False)
+for guard in ("/^[a-z]+$/.test(name)", "files.has(name)", "files.includes(name)", "path.basename(name)",
+              "const file = files.get(name); if (!file) return res.sendStatus(404)"):
+    check(guard, scan.checked_path(guard, "path.join(root, name)"), True)
+    check("other value", scan.checked_path(guard, "path.join(root, other)"), False)
+check("no rejection", scan.checked_path("files.get(name)", "name"), False)
+check("unanchored", scan.checked_path("/abc/.test(name)", "name"), False)
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    files = scan.FileCache(root)
+    for i, version in enumerate(("^5.0.0", "5.x", ">=5", "^4.2", "50.0.1")):
+        package = root / str(i)
+        package.mkdir()
+        (package / "package.json").write_text('{"dependencies":{"express":"' + version + '"}}')
+        check(version, scan.express5(package / "routes" / "app.js", files), i < 3)
+    (root / "package.json").write_text('{"dependencies":{"express":"^5"}}')
+    check("nearest wins", scan.express5(root / "3" / "app.js", files), False)
+    path = root / "routes.js"
+    path.write_text("const router = require('express').Router();\n"
+                    "router.patch('/profiles/:id', (req, res) => {\n"
+                    "  User.findOne({ id: req.params.id });\n"
+                    "});\nrouter.patch('/profiles/:id', save);\n")
+
+    def result(rule, start, end, cls=None):
+        return dict(path=str(path), check_id=rule, start=dict(line=start), end=dict(line=end),
+                    extra={"metadata": {"bug-class": cls}})
+
+    results = [result("idor-context-route", 2, 4), result("idor-context-route", 5, 5),
+               result("idor-id-from-request-reaches-db-query", 3, 3, "idor")]
+    findings = scan.analyse("sample", root, results, files)
+    scores = {f["line"]: f["confidence"] for f in findings}
+    check("paired registration", scores[2] - scores[5], 20)
+    check("paired IDOR", scores[3], 65)
+    for source, expected in (("query", 40), ("body", 60)):
+        finding = dict(path=str(path), code="req." + source + ".name", title="Mongo",
+                       rules=["mongo"], bases=[55])
+        finding["class"] = "nosqli"
+        check("Express 5 " + source, scan.score_generic(finding, None, None, files)[0], expected)
 
 print("PASS" if not fails else f"FAIL ({fails})")
 raise SystemExit(1 if fails else 0)

@@ -72,3 +72,20 @@ router.get('/page', (req, res) => {
   // ok: code-injection-render-with-request-object
   res.render('page', { name: req.query.name });
 });
+
+router.post('/lists', async (req, res) => {
+  const ids = req.body.ids;
+  const cols = Object.keys(req.body);
+  // ok: sqli-query-built-from-request
+  await db.query(`SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+  const assignments = cols.map((c) => `${c} = ?`).join(', ');
+  // column names taken from request keys are injectable: {"x = 1, role = 'admin' --": 1}
+  // ruleid: sqli-query-built-from-request
+  await db.query(`UPDATE t SET ${assignments}`);
+  // ruleid: sqli-query-built-from-request
+  await db.query(`UPDATE t SET ${cols.map(c => `${c} = @${c}`).join(', ')}`);
+  // ok: sqli-query-built-from-request
+  await db.query(`SELECT * FROM t WHERE id IN (${req.body.ids.map(id => '?').join(', ')})`, req.body.ids);
+  // ruleid: sqli-query-built-from-request
+  await db.query(`UPDATE t SET ${assignments} WHERE id = ${req.query.id}`);
+});
