@@ -1,7 +1,6 @@
-# nodehound test run 2026-12-18 16:02 UTC, semgrep 1.190.0
+# nodehound test run 2026-12-18 16:24 UTC, semgrep 1.190.0
 
 ## 1. Rule tests: python3 tests/run_rule_tests.py (semgrep --test, checked for skipped files)
-(attempt 1: a semgrep worker crashed, retrying)
 17/17: ✓ All tests passed
 No tests for fixes found.
 
@@ -10,12 +9,20 @@ PASS
 
 ## 2. Sample app: python3 tests/run_tests.py
 file:line                          class           expected   flagged  score
+client\api.js:1                    missing-auth    SAFE       no       -
+client\api.js:2                    missing-auth    SAFE       no       -
 routes\accounts.js:6               mass-assignment VULN       yes      55
 routes\accounts.js:12              mass-assignment SAFE       no       -
 routes\accounts.js:18              mass-assignment VULN       yes      50
 routes\accounts.js:23              mass-assignment SAFE       no       -
 routes\accounts.js:28              mass-assignment VULN       yes      55
 routes\accounts.js:34              mass-assignment SAFE       no       -
+routes\admin2.js:11                missing-auth    VULN       yes      55
+routes\admin2.js:12                missing-auth    VULN       yes      65
+routes\admin2.js:18                missing-auth    SAFE       no       -
+routes\admin2.js:19                missing-auth    SAFE       no       -
+routes\admin2.js:24                missing-auth    SAFE       no       -
+routes\admin2.js:27                missing-auth    SAFE       no       -
 routes\billing.js:8                idor            VULN       yes      70
 routes\billing.js:14               idor            VULN       yes      85
 routes\billing.js:21               idor            VULN       yes      85
@@ -103,9 +110,9 @@ routes\tools.js:13                 idor            (none)     yes      30
 routes\tools.js:17                 idor            (none)     yes      30
 middleware.js:6                    jwt             (none)     yes      15
 
-Real bugs caught : 39/39
+Real bugs caught : 41/41
 Known misses     : 1 (real bugs the tool cannot see yet; caught anyway: 0)
-Safe code flagged: 6/39  (scores [20, 20, 20, 25, 35, 55])
+Safe code flagged: 6/45  (scores [20, 20, 20, 25, 35, 55])
 
 class           caught   safe flagged  lowest real vs highest safe
 cmdi            1/1      0/1           80 vs 0  ok
@@ -113,7 +120,7 @@ code-injection  1/1      0/1           80 vs 0  ok
 idor            19/19     6/19          60 vs 55  ok
 jwt             4/4      0/4           55 vs 0  ok
 mass-assignment 3/3      0/3           50 vs 0  ok
-missing-auth    3/3      0/3           55 vs 0  ok
+missing-auth    5/5      0/9           55 vs 0  ok
 nosqli          1/1      0/1           70 vs 0  ok
 open-redirect   1/1      0/1           60 vs 0  ok
 path-traversal  1/1      0/1           70 vs 0  ok
@@ -152,6 +159,50 @@ ok   authn isAuthenticated: True
 ok   authn passport.authenticate: True
 ok   authn security.isAuthorized: True
 ok   authn cors: False
+ok   auth hint requireAuth: True
+ok   auth hint adminAuth: True
+ok   auth hint isAuth: True
+ok   auth hint checkAuth: True
+ok   auth hint ensureAuthenticated: True
+ok   auth hint verifyToken: True
+ok   auth hint authenticateJWT: True
+ok   auth hint requireAdmin: True
+ok   auth hint isAdmin: True
+ok   auth hint api_key: True
+ok   auth hint RBAC: True
+ok   auth hint passport.authenticate: True
+ok   auth hint authorize: True
+ok   auth hint checkPermission: True
+ok   auth hint signed: True
+ok   auth hint guard: True
+ok   author is not auth: False
+ok   IDOR keeps narrow matching: False
+ok   array middleware: ['adminAuth', "body('a,b')", 'requireAuth']
+ok   validation argument isn't a guard: True
+ok   inline return res.sendStatus(403): ['inlineAuth']
+ok   inline if (!req.session) return: ['inlineAuth']
+ok   inline if (!token) return: ['inlineAuth']
+ok   plain inline: []
+ok   skip x.integ.ts: False
+ok   skip x.e2e.js: False
+ok   skip x.spec.jsx: False
+ok   skip x.test.unit.ts: False
+ok   skip __mocks__/x.js: False
+ok   skip playwright/x.js: False
+ok   skip docs/x.js: False
+ok   skip examples/x.js: False
+ok   skip fixtures/x.js: False
+ok   skip demo/x.js: False
+ok   client call: False
+ok   frontend router: False
+ok   client express: True
+ok   server router: True
+ok   mounted module: True
+ok   local mounts: True
+ok   earlier guard: True
+ok   one open mount: False
+ok   mounted prefix: True
+ok   prefix boundary: []
 ok   public webhook: None
 ok   handler verifies token: None
 ok   sensitive admin write in demo: 20

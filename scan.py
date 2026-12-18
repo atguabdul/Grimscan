@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 nodehound: find and rank possible security bugs (IDOR, injection, SSRF, path traversal,
-open redirect) in Node.js / Express code.
+open redirect, missing auth, mass assignment, prototype pollution, JWT) in Node.js / Express code.
 
     python3 scan.py https://github.com/owner/repo [owner/other ...]
     python3 scan.py --repos repos.txt
@@ -63,6 +63,17 @@ AUTHN_MW = re.compile(
     r"(?i)\b(auth\w*|protect\w*|verify\w*|jwt\w*|passport\.authenticate|ensure(Logged|Auth)\w*|"
     r"isAuthenticated|isAuthorized|isLoggedIn|requireLogin|requireUser|loggedIn|authenticated|session)\b"
 )
+# Broader hints for missing-auth only. Keep "author" distinct from "authorize".
+AUTH_LIKE = re.compile(
+    r"auth(?!or(?!i[sz]))|protect|login|logged|session|jwt|passport|token|guard|permission|"
+    r"role|api_?key|signed|verify|ensure|require(?:user|admin|role|permission|login)|isadmin|acl|rbac", re.I
+)
+AUTH_SKIP = re.compile(
+    r"(^|/)(node_modules|tests?|__tests__|spec|__mocks__|e2e|cypress|playwright|fixtures|examples|demo|docs)/"
+    r"|\.(test|spec)\.[^/]+$|\.(integ|e2e)\.[jt]s$", re.I
+)
+CLIENT_PATH = re.compile(r"(^|/)(frontend|client|web/src|public|static|www|dist|build)/", re.I)
+EXPRESS_IMPORT = re.compile(r"""\b(?:require\s*\(\s*|from\s*|import\s*)['"]express['"]""")
 AUTHN_CALL = re.compile(
     r"\b(?:passport\s*\.\s*authenticate|jwt\s*\.\s*verify|(?:req|request)\s*\.\s*isAuthenticated)\s*\("
 )
@@ -307,7 +318,7 @@ def build_context(results, files, root):
             s = r["start"]["line"]
             args = split_args(files.text(path, s, r["end"]["line"]))
             routes.append({"path": path, "start": s, "end": r["end"]["line"], "verb": "FILEUSE",
-                           "route": "", "middleware": mw_names(args), "last": "", "text": ""})
+                           "route": "", "middleware": mw_names(args), "last": "", "text": "", "args": args})
         elif cid == "idor-context-route":
             s, e = r["start"]["line"], r["end"]["line"]
             txt = files.text(path, s, e)
@@ -318,7 +329,7 @@ def build_context(results, files, root):
                            "route": args[0].strip("'\"`") if args else "?",
                            "middleware": mw_names(args[1:-1]) if len(args) > 2 else [],
                            "last": args[-1] if args else "",
-                           "text": txt})
+                           "text": txt, "args": args[1:]})
     return handlers, routes
 
 
@@ -490,12 +501,84 @@ def score_generic(f, handler, route, files):
     return max(1, min(99, conf)), reasons
 
 
+def server_file(filename, source, mounted):
+    if AUTH_SKIP.search(filename):
+        return False
+    if EXPRESS_IMPORT.search(source):
+        return True
+    return not CLIENT_PATH.search(filename) and (mounted or bool(re.search(r"\b(?:Router|express)\s*\(", source)))
+
+
+def auth_middleware(args):
+    """Flatten middleware arrays without feeding inline bodies to name matching."""
+    names = []
+    for arg in args:
+        if arg.startswith("[") and arg.endswith("]"):
+            names.extend(auth_middleware(split_args("(" + arg[1:-1] + ")")))
+        elif re.match(r"(?:async\s+)?(?:function\b|\([^)]*\)\s*=>|\w+\s*=>)", arg):
+            if (IDENTITY.search(arg) or AUTHN_CALL.search(arg) or
+                    re.search(r"\b(?:401|403|token|session|user|authorization)\b", arg, re.I)):
+                names.append("inlineAuth")
+        else:
+            names.extend(mw_names([arg]))
+    return names
+
+
+def mounted_files(routes, sources):
+    """Index local router mounts by module path, including extensionless imports."""
+    modules = {}
+    for path in sources:
+        p = Path(path).resolve()
+        modules[p] = modules[p.with_suffix("")] = path
+        if p.stem == "index":
+            modules[p.parent] = path
+    mounts = {}
+    require = r"""require\s*\(\s*['"](\.\.?/[^'"]+)['"]\s*\)"""
+    for u in routes:
+        if u["verb"] != "USE":
+            continue
+        target = u["last"]
+        match = re.fullmatch(require, target)
+        if not match and re.fullmatch(r"[\w$]+", target):
+            name = re.escape(target)
+            source = sources[u["path"]]
+            match = (re.search(r"\b" + name + r"\s*=\s*" + require, source) or
+                     re.search(r"\bimport\s+" + name + r"""\s+from\s*['"](\.\.?/[^'"]+)['"]""", source))
+        if match:
+            child = modules.get((Path(u["path"]).parent / match.group(1)).resolve())
+            if child:
+                mounts.setdefault(child, []).append(u)
+    return mounts
+
+
+def auth_context(route, uses):
+    """Apply only earlier registrations in this file, matching whole path segments."""
+    names = list(route["middleware"])
+    for u in uses:
+        if u["path"] != route["path"] or u["start"] >= route["start"]:
+            continue
+        prefix = u["route"].split(":")[0].rstrip("/*")
+        if not prefix or route["route"] == prefix or route["route"].startswith(prefix + "/"):
+            names.extend(u["middleware"])
+    return list(dict.fromkeys(names))
+
+
+def guarded_mounts(route, entries, uses):
+    """Every mount must guard the full path, including the router-relative part."""
+    for u in entries:
+        path = u["route"].rstrip("/") + "/" + route["route"].lstrip("/")
+        mount = dict(u, route=path, middleware=auth_middleware(u["args"][:-1]))
+        if not any(AUTH_LIKE.search(m.split("(")[0]) for m in auth_context(mount, uses)):
+            return False
+    return bool(entries)
+
+
 def score_missing_auth(verb, path, middleware, handler, filename):
     """Return a score and reasons, or None for public or apparently protected routes."""
     if verb not in ("POST", "PUT", "PATCH", "DELETE", "ALL") or PUBLIC_ROUTE.search(path):
         return None
     mw_text = " ".join(m.split("(")[0] for m in middleware)
-    if AUTHN_MW.search(mw_text) or IDENTITY.search(handler) or AUTHN_CALL.search(handler):
+    if AUTH_LIKE.search(mw_text) or IDENTITY.search(handler) or AUTHN_CALL.search(handler):
         return None
 
     conf = 45
@@ -547,14 +630,23 @@ def analyse(repo, root, results, files):
             conf, reasons = score_generic(f, h, rt, files)
         scored.append((f, h, rt, conf, reasons))
 
+    sources = {path: "\n".join(files.lines(path)) for path in {r["path"] for r in routes}}
+    mounts = mounted_files(routes, sources)
+    servers = {p for p, src in sources.items()
+               if server_file(os.path.relpath(p, root).replace("\\", "/"), src, p in mounts)}
+    # A mounted router's own name (e.g. sessionRouter) isn't a guard.
+    mount_ids = {id(u) for entries in mounts.values() for u in entries}
+    uses = [dict(u, middleware=auth_middleware(u["args"][:-1] if id(u) in mount_ids else u["args"])) for u in routes
+            if u["verb"] in ("USE", "FILEUSE") and u["path"] in servers]
+
     for rt in routes:
         if rt["verb"] in ("GET", "USE", "FILEUSE"):
             continue
-        filename = os.path.relpath(rt["path"], root).replace("\\", "/")
-        if re.search(r"(?i)(^|/)(node_modules|tests?|__tests__|spec|e2e|cypress)/|\.(test|spec)\.[jt]s$", filename):
+        if rt["path"] not in servers or guarded_mounts(rt, mounts.get(rt["path"], []), uses):
             continue
-        extra = file_middleware(rt, routes) + prefix_middleware(rt, routes)
-        rt = dict(rt, middleware=list(dict.fromkeys(rt["middleware"] + extra)))
+        filename = os.path.relpath(rt["path"], root).replace("\\", "/")
+        rt = dict(rt, middleware=auth_middleware(rt["args"][:-1]))
+        rt["middleware"] = auth_context(rt, uses)
 
         # The last argument contains the inline body or names a controller.
         body = rt["last"]
@@ -639,7 +731,8 @@ def write_reports(findings, summary, outdir, min_conf):
 def main():
     ap = argparse.ArgumentParser(prog="nodehound",
                                  description="Find and rank possible security bugs (IDOR, SQLi, NoSQLi, command and "
-                                             "code injection, path traversal, SSRF, open redirect, missing authentication) in Node.js / Express apps.")
+                                             "code injection, path traversal, SSRF, open redirect, missing authentication, mass assignment, "
+                                             "prototype pollution, JWT) in Node.js / Express apps.")
     ap.add_argument("repos_args", nargs="*", metavar="REPO", help="GitHub URL or owner/repo")
     ap.add_argument("--repos", help="text file with one GitHub repo per line (# for comments)")
     ap.add_argument("--local", action="append", default=[], help="scan a local folder instead (repeatable)")
