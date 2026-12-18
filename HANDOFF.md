@@ -74,6 +74,7 @@ has no `// ruleid:` line of its own in `tests/rules/idor-express.js` yet.
 | mass-assignment | mass-assignment.yaml | 15 / 9 | 3/3, 0/3, 50 vs - |
 | prototype-pollution (2 rules) | prototype-pollution.yaml | 18 / 11 | 3/3, 0/3, 55 vs - |
 | jwt (4 rules) | jwt.yaml | 14 / 10 | 4/4, 0/4, 55 vs - |
+| missing-auth | scan.py (`score_missing_auth`, route loop in `analyse`) | helpers in test_helpers.py | 3/3, 0/3, 55 vs - |
 
 Known miss (on purpose): an IDOR where the DB call is in a helper in another
 file. Semgrep OSS only follows data inside one function.
@@ -111,7 +112,7 @@ Useful facts learned along the way:
    Add 3 to 5 pairs each (Knex/Sequelize raw SQL, `$where`, `spawn` arrays,
    `res.download`, redirect allowlists...) so the per-class ranking means
    something.
-2. **Missing authentication** (not written): flag routes that change data
+2. **Missing authentication** (DONE, in scan.py; public-looking paths like /login, /webhook are skipped by `PUBLIC_ROUTE`): flag routes that change data
    (POST/PUT/PATCH/DELETE) with no auth middleware on the route, the router
    or the `app.use` prefix. Best done in `scan.py` from route context, not
    as a Semgrep rule.

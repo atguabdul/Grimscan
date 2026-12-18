@@ -44,5 +44,10 @@ for n, want in [("protect", True), ("isAuthenticated", True), ("passport.authent
                 ("security.isAuthorized", True), ("cors", False)]:
     check(f"authn {n}", bool(scan.AUTHN_MW.search(n)), want)
 
+check("public webhook", scan.score_missing_auth("POST", "/api/WebHooks", [], "", "app.js"), None)
+check("handler verifies token", scan.score_missing_auth("ALL", "/items", [], "jwt.verify(token, key)", "app.js"), None)
+check("sensitive admin write in demo",
+      scan.score_missing_auth("PATCH", "/admin/orders", [], "", "demo/routes.js")[0], 20)
+
 print("PASS" if not fails else f"FAIL ({fails})")
 raise SystemExit(1 if fails else 0)

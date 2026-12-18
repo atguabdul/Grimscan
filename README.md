@@ -15,6 +15,7 @@ them, so you read the strongest leads first.
 | `open-redirect` | request data controls a redirect target |
 | `mass-assignment` | the whole request body is written into a model |
 | `prototype-pollution` | request data reaches a deep merge, set-by-path or nested computed key |
+| `missing-auth` | a POST/PUT/PATCH/DELETE route with no login middleware (found by `scan.py` from route context, not a Semgrep rule) |
 | `jwt` | token decoded without verify, no algorithm allowlist, `none` algorithm, hard-coded secret |
 
 It does not find vulnerabilities by itself. It turns "read 900 files" into
@@ -98,6 +99,7 @@ Current result on the sample app (`tests/last_run.txt`):
 | mass-assignment | 3 / 3 | 0 / 3 | 50 vs - |
 | prototype-pollution | 3 / 3 | 0 / 3 | 55 vs - |
 | jwt | 4 / 4 | 0 / 4 | 55 vs - |
+| missing-auth | 3 / 3 | 0 / 3 | 55 vs - |
 
 Plus 1 known IDOR miss on purpose (the DB call sits in a helper in another
 file). Rule tests: 30 `ruleid` and 28 `ok` cases across the three rule files,
@@ -206,7 +208,7 @@ MIT, see `LICENSE`.
 
 **وش تسوي الأداة؟** تقرأ كود تطبيقات Node.js (Express) وتدور على أماكن توصل
 فيها قيمة من الطلب لمكان خطير بدون فحص. تدور على 8 أنواع: IDOR، SQLi، NoSQLi،
-Command injection، Code/Template injection، Path traversal، SSRF، Open redirect، Mass assignment، Prototype pollution، JWT.
+Command injection، Code/Template injection، Path traversal، SSRF، Open redirect، Mass assignment، Prototype pollution، JWT، Missing authentication.
 بعدين ترتب النتائج من الأقوى للأضعف وتشرح لك سبب كل درجة، وتقول لك كيف تتأكد
 منها بيدك.
 

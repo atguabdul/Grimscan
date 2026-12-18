@@ -1,6 +1,7 @@
-# nodehound test run 2026-12-18 15:57 UTC, semgrep 1.190.0
+# nodehound test run 2026-12-18 16:02 UTC, semgrep 1.190.0
 
 ## 1. Rule tests: python3 tests/run_rule_tests.py (semgrep --test, checked for skipped files)
+(attempt 1: a semgrep worker crashed, retrying)
 17/17: ✓ All tests passed
 No tests for fixes found.
 
@@ -54,6 +55,12 @@ routes\projects.js:34              idor            VULN       yes      75
 routes\projects.js:40              idor            SAFE       no       -
 routes\projects.js:46              idor            SAFE       no       -
 routes\projects.js:52              idor            SAFE       no       -
+routes\public.js:5                 missing-auth    VULN       yes      55
+routes\public.js:10                missing-auth    VULN       yes      65
+routes\public.js:15                missing-auth    VULN       yes      65
+routes\public.js:20                missing-auth    SAFE       no       -
+routes\public.js:24                missing-auth    SAFE       no       -
+routes\public.js:29                missing-auth    SAFE       no       -
 routes\session.js:7                jwt             VULN       yes      70
 routes\session.js:12               jwt             SAFE       no       -
 routes\session.js:17               jwt             VULN       yes      60
@@ -86,16 +93,19 @@ routes\cards.js:9                  sqli            (none)     yes      65
 routes\orders.js:28                nosqli          (none)     yes      60
 routes\projects.js:29              nosqli          (none)     yes      60
 routes\projects.js:52              nosqli          (none)     yes      60
+routes\public.js:16                idor            (none)     yes      60
 routes\orders.js:15                mass-assignment (none)     yes      55
+routes\tools.js:40                 missing-auth    (none)     yes      45
+routes\tools.js:43                 missing-auth    (none)     yes      45
 routes\tools.js:23                 idor            (none)     yes      40
 routes\tools.js:27                 idor            (none)     yes      40
 routes\tools.js:13                 idor            (none)     yes      30
 routes\tools.js:17                 idor            (none)     yes      30
 middleware.js:6                    jwt             (none)     yes      15
 
-Real bugs caught : 36/36
+Real bugs caught : 39/39
 Known misses     : 1 (real bugs the tool cannot see yet; caught anyway: 0)
-Safe code flagged: 6/36  (scores [20, 20, 20, 25, 35, 55])
+Safe code flagged: 6/39  (scores [20, 20, 20, 25, 35, 55])
 
 class           caught   safe flagged  lowest real vs highest safe
 cmdi            1/1      0/1           80 vs 0  ok
@@ -103,6 +113,7 @@ code-injection  1/1      0/1           80 vs 0  ok
 idor            19/19     6/19          60 vs 55  ok
 jwt             4/4      0/4           55 vs 0  ok
 mass-assignment 3/3      0/3           50 vs 0  ok
+missing-auth    3/3      0/3           55 vs 0  ok
 nosqli          1/1      0/1           70 vs 0  ok
 open-redirect   1/1      0/1           60 vs 0  ok
 path-traversal  1/1      0/1           70 vs 0  ok
@@ -141,4 +152,7 @@ ok   authn isAuthenticated: True
 ok   authn passport.authenticate: True
 ok   authn security.isAuthorized: True
 ok   authn cors: False
+ok   public webhook: None
+ok   handler verifies token: None
+ok   sensitive admin write in demo: 20
 PASS

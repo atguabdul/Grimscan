@@ -63,6 +63,13 @@ AUTHN_MW = re.compile(
     r"(?i)\b(auth\w*|protect\w*|verify\w*|jwt\w*|passport\.authenticate|ensure(Logged|Auth)\w*|"
     r"isAuthenticated|isAuthorized|isLoggedIn|requireLogin|requireUser|loggedIn|authenticated|session)\b"
 )
+AUTHN_CALL = re.compile(
+    r"\b(?:passport\s*\.\s*authenticate|jwt\s*\.\s*verify|(?:req|request)\s*\.\s*isAuthenticated)\s*\("
+)
+PUBLIC_ROUTE = re.compile(
+    r"(?i)\b(login|logout|signin|signup|register|auth|token|refresh|forgot|reset|verify|"
+    r"confirm|callback|oauth|webhooks?|health|status|ping|contact|subscribe)\b"
+)
 # Middleware names that mean "you must own this / have the right role" (authorization).
 AUTHZ_MW = re.compile(
     r"\b(?!isAuthori[sz]ed\b)("
@@ -95,6 +102,7 @@ RULE_SHORT = {
 
 # How to confirm each class by hand, in your own lab. Shown under every lead.
 CHECK_BY_HAND = {
+    "missing-auth": "send the request without a cookie or Authorization header. A 2xx response and a real change mean the route has no login check.",
     "idor": "log in as user A, send this request with an id that belongs to user B. Data or a change for B means IDOR.",
     "sqli": "send a single quote ' or ' OR 1=1-- in this value. An SQL error or more rows than expected means SQL injection.",
     "nosqli": "send the value as an object, e.g. JSON {\"$ne\": null} or ?field[$ne]=x. Getting a record you should not get means NoSQL injection.",
@@ -482,6 +490,31 @@ def score_generic(f, handler, route, files):
     return max(1, min(99, conf)), reasons
 
 
+def score_missing_auth(verb, path, middleware, handler, filename):
+    """Return a score and reasons, or None for public or apparently protected routes."""
+    if verb not in ("POST", "PUT", "PATCH", "DELETE", "ALL") or PUBLIC_ROUTE.search(path):
+        return None
+    mw_text = " ".join(m.split("(")[0] for m in middleware)
+    if AUTHN_MW.search(mw_text) or IDENTITY.search(handler) or AUTHN_CALL.search(handler):
+        return None
+
+    conf = 45
+    reasons = [("+", "no login check seen on a route that can change data")]
+    if verb in ("DELETE", "PUT", "PATCH"):
+        conf += 10
+        reasons.append(("+", f"{verb} can change or remove existing data"))
+    if SENSITIVE.search(path + " " + handler):
+        conf += 10
+        reasons.append(("+", "the route or handler mentions sensitive data"))
+    if TEST_PATH.search(filename):
+        conf -= 30
+        reasons.append(("-", "file looks like test/demo/script code"))
+    if ADMIN_ONLY.search(" ".join((mw_text, path, handler))):
+        conf -= 15
+        reasons.append(("-", "looks admin-only, check whether access is restricted elsewhere"))
+    return max(1, min(99, conf)), reasons
+
+
 def level(c):
     return "HIGH" if c >= 70 else "MEDIUM" if c >= 45 else "LOW"
 
@@ -503,7 +536,7 @@ def analyse(repo, root, results, files):
         if cid not in f["rules"]:
             f["rules"].append(cid)
             f["bases"].append(int(meta.get("base-confidence", RULE_BASE.get(cid, 45))))
-    out = []
+    scored = []
     for f in merged.values():
         f["code"] = files.text(f["path"], f["line"], f["end_line"])
         h = enclosing_handler(f, handlers)
@@ -512,6 +545,36 @@ def analyse(repo, root, results, files):
             conf, reasons = score(f, h, rt, files)
         else:
             conf, reasons = score_generic(f, h, rt, files)
+        scored.append((f, h, rt, conf, reasons))
+
+    for rt in routes:
+        if rt["verb"] in ("GET", "USE", "FILEUSE"):
+            continue
+        filename = os.path.relpath(rt["path"], root).replace("\\", "/")
+        if re.search(r"(?i)(^|/)(node_modules|tests?|__tests__|spec|e2e|cypress)/|\.(test|spec)\.[jt]s$", filename):
+            continue
+        extra = file_middleware(rt, routes) + prefix_middleware(rt, routes)
+        rt = dict(rt, middleware=list(dict.fromkeys(rt["middleware"] + extra)))
+
+        # The last argument contains the inline body or names a controller.
+        body = rt["last"]
+        h = None
+        if re.fullmatch(r"[\w$.]+", body):
+            name = body.split(".")[-1]
+            matches = [item for item in handlers if item["name"] == name]
+            local = [item for item in matches if item["path"] == rt["path"]]
+            if len(local or matches) == 1:
+                h = (local or matches)[0]
+                body += "\n" + files.text(h["path"], h["start"], h["end"])
+        result = score_missing_auth(rt["verb"], rt["route"], rt["middleware"], body, filename)
+        if result:
+            f = {"path": rt["path"], "line": rt["start"], "end_line": rt["end"],
+                 "class": "missing-auth", "title": "Data-changing route without authentication",
+                 "rules": ["missing-auth-route"], "code": rt["text"]}
+            scored.append((f, h, rt, *result))
+
+    out = []
+    for f, h, rt, conf, reasons in scored:
         lines = files.lines(f["path"])
         ctx_start = max(1, f["line"] - 3)
         ctx_end = min(len(lines), f["end_line"] + 3)
@@ -576,7 +639,7 @@ def write_reports(findings, summary, outdir, min_conf):
 def main():
     ap = argparse.ArgumentParser(prog="nodehound",
                                  description="Find and rank possible security bugs (IDOR, SQLi, NoSQLi, command and "
-                                             "code injection, path traversal, SSRF, open redirect) in Node.js / Express apps.")
+                                             "code injection, path traversal, SSRF, open redirect, missing authentication) in Node.js / Express apps.")
     ap.add_argument("repos_args", nargs="*", metavar="REPO", help="GitHub URL or owner/repo")
     ap.add_argument("--repos", help="text file with one GitHub repo per line (# for comments)")
     ap.add_argument("--local", action="append", default=[], help="scan a local folder instead (repeatable)")
