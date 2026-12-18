@@ -1,0 +1,74 @@
+# =============================================================================
+#  Context helpers for nodehound (NOT vulnerability rules)
+# =============================================================================
+#  These rules never produce findings in the report. They mark where handlers
+#  and routes are, so scan.py can look at the code AROUND each finding:
+#  which route it serves, which middleware runs first, and whether the
+#  handler compares the record's owner with the logged-in user.
+# =============================================================================
+
+rules:
+
+# -----------------------------------------------------------------------------
+# HELPER: every function that looks like an Express handler (req, res, ...)
+# -----------------------------------------------------------------------------
+# Not a vulnerability. scan.py uses these locations to find the function that
+# surrounds each finding, then reads that function to look for ownership
+# checks (e.g. "order.owner !== req.user.id").
+- id: idor-context-handler
+  languages: [javascript, typescript]
+  severity: INFO
+  message: context - express handler
+  metadata:
+    context-only: true
+  patterns:
+    - pattern-either:
+        - pattern: |
+            ($REQ, $RES, ...) => { ... }
+        - pattern: |
+            function $F($REQ, $RES, ...) { ... }
+        - pattern: |
+            function ($REQ, $RES, ...) { ... }
+    - metavariable-regex:
+        metavariable: $REQ
+        regex: ^(req|request)$
+
+# -----------------------------------------------------------------------------
+# HELPER: every route registration  router.get('/orders/:id', auth, handler)
+#         and every prefix middleware  app.use('/api/orders', auth)
+# -----------------------------------------------------------------------------
+# Not a vulnerability. scan.py reads these to learn the HTTP verb, the path and
+# which middleware (auth? isOwner?) runs before the handler.
+- id: idor-context-route
+  languages: [javascript, typescript]
+  severity: INFO
+  message: context - route registration
+  metadata:
+    context-only: true
+  patterns:
+    - pattern: $APP.$VERB($PATH, ...)
+    - metavariable-regex:
+        metavariable: $VERB
+        regex: ^(get|post|put|patch|delete|all|use)$
+    - metavariable-regex:
+        metavariable: $PATH
+        regex: ^["'`]/
+
+# -----------------------------------------------------------------------------
+# HELPER: file-wide middleware   router.use(protect)
+# -----------------------------------------------------------------------------
+# A router.use(...) with no path guards every route registered after it in the
+# same file. scan.py adds these to the middleware list of those routes.
+- id: idor-context-router-use
+  languages: [javascript, typescript]
+  severity: INFO
+  message: context - file-wide middleware
+  metadata:
+    context-only: true
+  patterns:
+    - pattern: $R.use($MW, ...)
+    - pattern-not: $R.use("...", ...)
+    - pattern-not: $R.use(`...`, ...)
+    - metavariable-regex:
+        metavariable: $R
+        regex: ^(app|router|\w*[Rr]outer)$

@@ -1,0 +1,6 @@
+# One repo per line: a full GitHub URL or owner/repo. Lines starting with # are ignored.
+# Tip: on GitHub, search for Express apps with a database, for example:
+#   language:JavaScript express mongoose pushed:>2026-06-01 stars:>100
+# then paste the ones you want to read here.
+https://github.com/OWNER/REPO
+OWNER/ANOTHER-REPO

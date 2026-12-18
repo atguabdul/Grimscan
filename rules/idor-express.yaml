@@ -1,0 +1,171 @@
+# =============================================================================
+#  IDOR (Insecure Direct Object Reference) rules for Express / Node.js
+# =============================================================================
+#
+#  WHAT IS IDOR, IN ONE PARAGRAPH
+#  An app stores records (orders, invoices, messages...) and each record has an
+#  id. A URL like  GET /api/orders/42  asks for record 42. The app MUST check
+#  that record 42 belongs to the logged-in user before returning or changing
+#  it. If the code takes the id from the request and goes straight to the
+#  database, any user can change 42 to 43 and read someone else's order.
+#  That missing check is IDOR (OWASP calls it "Broken Object Level
+#  Authorization", API1 in the OWASP API Top 10).
+#
+#  HOW THESE RULES THINK  (Semgrep "taint mode")
+#    source    = where attacker-controlled data enters  (req.params, req.query, req.body)
+#    sink      = a dangerous place for that data         (a database lookup / update / delete)
+#    the bug   = data flows from source to sink with no ownership check on the way
+#
+#  Semgrep follows the data through variables for you, so this is caught:
+#      const { id } = req.params;          // source
+#      const o = await Order.findById(id); // sink  -> finding
+#
+#  WHAT THE RULES DO NOT DO (the Python ranker does it instead)
+#  Semgrep cannot easily tell whether an "if (order.owner !== req.user.id)"
+#  check happens a few lines later, or whether a middleware like isOwner()
+#  runs before the handler. So the rules aim to catch MANY candidates, and
+#  scan.py scores each one so you read the most suspicious first.
+#
+#  Rules in this file:
+#    idor-id-from-request-reaches-db-query   main rule: id from the request goes into a DB call
+#    idor-owner-id-from-client               the "owner" value itself comes from the client
+#  Helper rules (not findings) live in context.yaml.
+# =============================================================================
+
+rules:
+
+# -----------------------------------------------------------------------------
+# RULE 1: an id from the request reaches a database call
+# -----------------------------------------------------------------------------
+- id: idor-id-from-request-reaches-db-query
+  mode: taint
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: >-
+    Possible IDOR: a value from the request ($SRC) reaches the database call
+    $M.$METHOD(...) and the call itself is not limited to the logged-in user.
+    Check that the record's owner is compared with req.user (or the session)
+    before the record is returned, changed or deleted.
+  metadata:
+    category: security
+    bug-class: idor
+    title: IDOR / Broken Object Level Authorization
+    cwe: "CWE-639: Authorization Bypass Through User-Controlled Key"
+    owasp: "API1:2023 Broken Object Level Authorization"
+    base-confidence: 40
+    teaching-note: >-
+      Ask yourself: if I log in as user A and put user B's id in this request,
+      does any line of code stop me? If the answer is "no", it is IDOR.
+
+  pattern-sources:
+    # Everything the client sends. Tainting the whole object means that
+    # req.params.id, const { id } = req.params, and req.body.orderId are all
+    # tracked automatically.
+    - patterns:
+        - pattern-either:
+            - pattern: $REQ.params
+            - pattern: $REQ.query
+            - pattern: $REQ.body
+        # only objects really called req / request (avoids this.params etc.)
+        - metavariable-regex:
+            metavariable: $REQ
+            regex: ^(req|request)$
+
+  pattern-sinks:
+    - patterns:
+        # A method call whose name looks like a database read / write / delete.
+        # The names cover the common libraries:
+        #   Mongoose  : findById, findOne, findByIdAndUpdate, deleteOne ...
+        #   Sequelize : findByPk, findOne, findAll, update, destroy
+        #   Prisma    : prisma.order.findUnique / findFirst / update / delete
+        #   TypeORM   : findOneBy, findOneOrFail, delete, remove
+        #   Knex      : knex('orders').where({ id })
+        #   raw SQL   : db.query('... WHERE id = ?', [id])
+        - pattern: $M.$METHOD(...)
+        - metavariable-regex:
+            metavariable: $METHOD
+            regex: ^(findById|findByIdAnd(Update|Delete|Remove)|findOne|findOneAnd(Update|Delete|Remove|Replace)|findOneBy|findOneOrFail|findOneByOrFail|findByPk|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|findAll|findBy|find|updateOne|updateMany|update|upsert|replaceOne|deleteOne|deleteMany|delete|destroy|remove|where|whereIn|andWhere|query|execute|exists)$
+        # Skip objects that are clearly not a database (arrays, maps, the
+        # response object, the request object...).
+        - metavariable-regex:
+            metavariable: $M
+            regex: ^(?!(res|response|req|request|map|cache|set|arr|array|list|items|_|lodash|Object|Array|JSON|Math|Promise|console|router|app|path|url|fs)$).*
+        # NOT a finding when the query itself is scoped to the logged-in user,
+        # e.g.  Order.findOne({ _id: id, owner: req.user._id })
+        # "<... X ...>" means "an argument that contains X anywhere inside it".
+        - pattern-not: $M.$METHOD(..., <... req.user ...>, ...)
+        - pattern-not: $M.$METHOD(..., <... request.user ...>, ...)
+        - pattern-not: $M.$METHOD(..., <... req.session ...>, ...)
+        - pattern-not: $M.$METHOD(..., <... res.locals ...>, ...)
+        - pattern-not: $M.$METHOD(..., <... req.auth ...>, ...)
+        - pattern-not: $M.$METHOD(..., <... req.userId ...>, ...)
+        - pattern-not: $M.$METHOD(..., <... req.currentUser ...>, ...)
+        # NOT a finding when an ownership filter is chained onto the query:
+        #   Project.findOne({ _id: id }).where('owner').equals(req.user.id)
+        - pattern-not-inside: $Q.equals(<... req.user ...>)
+        - pattern-not-inside: $Q.where(..., <... req.user ...>, ...)
+        - pattern-not-inside: $Q.andWhere(..., <... req.user ...>, ...)
+
+# -----------------------------------------------------------------------------
+# RULE 2: the "owner" value comes from the client
+# -----------------------------------------------------------------------------
+# The developer did think about ownership, but took the owner id from the
+# request instead of from the session:
+#     Order.find({ userId: req.query.userId })      // attacker sets userId=someone_else
+# This is often worse than rule 1, because it looks "safe" in code review.
+- id: idor-owner-id-from-client
+  mode: taint
+  languages: [javascript, typescript]
+  severity: ERROR
+  message: >-
+    Possible IDOR: an owner/user id that the CLIENT controls ($K) is used in
+    the database call $M.$METHOD(...). The owner should come from the
+    authenticated session (req.user), never from params, query or body.
+  metadata:
+    category: security
+    bug-class: idor
+    title: IDOR / Broken Object Level Authorization
+    cwe: "CWE-639: Authorization Bypass Through User-Controlled Key"
+    owasp: "API1:2023 Broken Object Level Authorization"
+    base-confidence: 55
+    teaching-note: >-
+      Try the request again with your own token but another user's id in
+      that field. If you get their data, it is IDOR.
+
+  pattern-sources:
+    # req.query.userId, req.body.ownerId, req.params.accountId ...
+    - patterns:
+        - pattern: $REQ.$SRC.$K
+        - metavariable-regex:
+            metavariable: $REQ
+            regex: ^(req|request)$
+        - metavariable-regex:
+            metavariable: $SRC
+            regex: ^(params|query|body|headers)$
+        - metavariable-regex:
+            metavariable: $K
+            regex: (?i)^(user_?id|uid|owner(_?id)?|account_?id|customer_?id|member_?id|author(_?id)?|created_?by|tenant_?id|org(anization)?_?id|profile_?id)$
+    # const { userId } = req.query;
+    - patterns:
+        - pattern: |
+            const {..., $K, ...} = $REQ.$SRC;
+        - focus-metavariable: $K
+        - metavariable-regex:
+            metavariable: $REQ
+            regex: ^(req|request)$
+        - metavariable-regex:
+            metavariable: $SRC
+            regex: ^(params|query|body|headers)$
+        - metavariable-regex:
+            metavariable: $K
+            regex: (?i)^(user_?id|uid|owner(_?id)?|account_?id|customer_?id|member_?id|author(_?id)?|created_?by|tenant_?id|org(anization)?_?id|profile_?id)$
+
+  pattern-sinks:
+    - patterns:
+        - pattern: $M.$METHOD(...)
+        - metavariable-regex:
+            metavariable: $METHOD
+            regex: ^(findById|findByIdAnd(Update|Delete|Remove)|findOne|findOneAnd(Update|Delete|Remove|Replace)|findOneBy|findOneOrFail|findOneByOrFail|findByPk|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|findAll|findBy|find|updateOne|updateMany|update|upsert|replaceOne|deleteOne|deleteMany|delete|destroy|remove|where|whereIn|andWhere|query|execute|exists|count|countDocuments)$
+        - metavariable-regex:
+            metavariable: $M
+            regex: ^(?!(res|response|req|request|map|cache|set|arr|array|list|items|_|lodash|Object|Array|JSON|Math|Promise|console|router|app|path|url|fs)$).*

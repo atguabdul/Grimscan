@@ -1,0 +1,283 @@
+# =============================================================================
+#  Injection rules: SQL, NoSQL (MongoDB), OS command, code eval / template
+# =============================================================================
+#  All four follow the same idea (Semgrep "taint mode"):
+#    source = data the client controls     (req.query, req.body, req.params ...)
+#    sink   = a place that INTERPRETS text as code (SQL engine, shell, JS engine)
+#    bug    = client data reaches the sink without being made safe on the way
+#  "Made safe" (a sanitizer) depends on the sink: a number cast stops SQLi,
+#  String() stops NoSQL operator injection, a shell-escape stops command
+#  injection. Each rule lists its own sanitizers.
+# =============================================================================
+
+rules:
+
+# -----------------------------------------------------------------------------
+# SQL injection: the query TEXT is built from client data
+# -----------------------------------------------------------------------------
+#   db.query("SELECT * FROM users WHERE name = '" + req.query.name + "'")   <- bug
+#   db.query("SELECT * FROM users WHERE name = ?", [req.query.name])        <- safe (parameter)
+# Only the FIRST argument (the SQL text) is a sink, so parameterised queries
+# are not reported.
+- id: sqli-query-built-from-request
+  mode: taint
+  languages: [javascript, typescript]
+  severity: ERROR
+  message: >-
+    Possible SQL injection: client data is concatenated into the SQL text passed
+    to $DB.$METHOD(...). Use placeholders (? / $1 / :name) and pass values separately.
+  metadata:
+    bug-class: sqli
+    title: SQL injection
+    cwe: "CWE-89: SQL Injection"
+    base-confidence: 60
+    teaching-note: >-
+      Look at how the string is built. If you see + or ${...} with request data
+      inside the SQL text, try a single quote ' in that parameter and watch for
+      a database error, then a boolean test like ' OR '1'='1.
+  pattern-sources:
+    - patterns:
+        - pattern-either:
+            - pattern: $REQ.params
+            - pattern: $REQ.query
+            - pattern: $REQ.body
+            - pattern: $REQ.headers
+            - pattern: $REQ.cookies
+        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+  pattern-sanitizers:
+    - pattern-either:
+        - pattern: parseInt(...)
+        - pattern: parseFloat(...)
+        - pattern: Number(...)
+        - pattern: Boolean(...)
+        - pattern: $X.escape(...)
+        - pattern: escape(...)
+        - pattern: $X.escapeId(...)
+        - pattern: $X.format(...)
+        - pattern: format(...)
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - patterns:
+                - pattern: $DB.$METHOD($SQL, ...)
+                - metavariable-regex:
+                    metavariable: $METHOD
+                    regex: ^(query|execute|raw|whereRaw|orWhereRaw|havingRaw|orderByRaw|joinRaw|groupByRaw|\$queryRawUnsafe|\$executeRawUnsafe|unsafe)$
+            - patterns:
+                # sqlite3 / better-sqlite3 style: db.all(sql), db.get(sql), db.prepare(sql)
+                - pattern: $DB.$METHOD($SQL, ...)
+                - metavariable-regex: {metavariable: $METHOD, regex: ^(all|get|run|each|exec|prepare)$}
+                - metavariable-regex: {metavariable: $DB, regex: (?i)^(db|sqlite\w*|database|conn\w*|client|pool)$}
+        - focus-metavariable: $SQL
+
+# -----------------------------------------------------------------------------
+# NoSQL injection (MongoDB / Mongoose operator injection)
+# -----------------------------------------------------------------------------
+# Express turns  ?password[$ne]=x  or JSON  {"password": {"$ne": "x"}}  into an
+# OBJECT. Put into a Mongo filter, that object becomes an operator:
+#   User.findOne({ email: req.body.email, password: req.body.password })
+#   -> { password: { $ne: "x" } } matches ANY password: login bypass.
+# req.params is always a string, so it is not a source here.
+- id: nosqli-request-value-in-mongo-filter
+  mode: taint
+  languages: [javascript, typescript]
+  severity: ERROR
+  message: >-
+    Possible NoSQL injection: a client value that can be an OBJECT (from req.body
+    or req.query) is used inside a MongoDB filter in $M.$F(...). Force it to a
+    string (String(x)) or reject non-strings first.
+  metadata:
+    bug-class: nosqli
+    title: NoSQL (MongoDB operator) injection
+    cwe: "CWE-943: Improper Neutralization of Special Elements in Data Query Logic"
+    base-confidence: 55
+    teaching-note: >-
+      Send the field as an object instead of a string: JSON {"field": {"$ne": null}}
+      or in a query string field[$ne]=x. If the response changes (login works,
+      more records come back), the operator was executed.
+  pattern-sources:
+    - patterns:
+        - pattern-either:
+            - pattern: $REQ.query
+            - pattern: $REQ.body
+        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+  pattern-sanitizers:
+    - pattern-either:
+        - pattern: String(...)
+        - pattern: "`...`"
+        - pattern: $X.toString()
+        - pattern: Number(...)
+        - pattern: parseInt(...)
+        - pattern: parseFloat(...)
+        - pattern: Boolean(...)
+        - pattern: ObjectId(...)
+        - pattern: new $O.ObjectId(...)
+        - pattern: new ObjectId(...)
+        - pattern: $M.Types.ObjectId(...)
+        - pattern: sanitize(...)
+        - pattern: $S.sanitize(...)
+        - pattern: $X.trim()
+        - pattern: $X.toLowerCase()
+        - pattern: $X.toUpperCase()
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            # value inside a filter object: Model.findOne({ email: <here> })
+            - patterns:
+                - pattern: '$M.$F({..., $K: $V, ...}, ...)'
+                - focus-metavariable: $V
+            # the whole filter from the client: Model.find(req.query)
+            - patterns:
+                - pattern: $M.$F($V, ...)
+                - focus-metavariable: $V
+        - metavariable-regex:
+            metavariable: $F
+            regex: ^(find|findOne|findOneAndUpdate|findOneAndDelete|findOneAndRemove|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|replaceOne|countDocuments|count|exists|distinct)$
+        - metavariable-regex:
+            metavariable: $M
+            regex: ^(?!(res|response|req|request|arr|array|list|items|_|lodash|Object|Array|JSON|Math|Promise|console|router|app)$).*
+        # Sequelize / Prisma / TypeORM filters live under "where" and do not
+        # take JSON operators the same way: not this bug.
+        - pattern-not-inside: '$M.$F({..., where: $W, ...}, ...)'
+        # { $eq: value } compares literally, so an object there is harmless.
+        - pattern-not-inside: "{$eq: $X}"
+
+# -----------------------------------------------------------------------------
+# OS command injection
+# -----------------------------------------------------------------------------
+#   exec("convert " + req.query.file + " out.png")    <- bug: file=x;id
+#   execFile("convert", [req.query.file, "out.png"])   <- no shell, not this bug
+- id: cmdi-request-in-shell-command
+  mode: taint
+  languages: [javascript, typescript]
+  severity: ERROR
+  message: >-
+    Possible command injection: client data reaches a shell command. Use
+    execFile/spawn with an argument array and no shell, or validate strictly.
+  metadata:
+    bug-class: cmdi
+    title: OS command injection
+    cwe: "CWE-78: OS Command Injection"
+    base-confidence: 65
+    teaching-note: >-
+      Add a shell separator to the parameter: ;id  |id  $(id)  `id`. If you
+      cannot see output, try a time delay (;sleep 5) or an outbound ping to
+      your own lab server.
+  pattern-sources:
+    - patterns:
+        - pattern-either:
+            - pattern: $REQ.params
+            - pattern: $REQ.query
+            - pattern: $REQ.body
+            - pattern: $REQ.headers
+        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+  pattern-sanitizers:
+    - pattern-either:
+        - pattern: parseInt(...)
+        - pattern: Number(...)
+        - pattern: shellescape(...)
+        - pattern: $Q.quote(...)
+        - pattern: escapeShellArg(...)
+        - pattern: shellEscape(...)
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - pattern: exec($C, ...)
+            - pattern: execSync($C, ...)
+            - patterns:
+                - pattern: $CP.$EX($C, ...)
+                - metavariable-regex: {metavariable: $CP, regex: '^(cp|child_?process|childProcess|shell|shelljs|require\(.child_process.\))$'}
+                - metavariable-regex: {metavariable: $EX, regex: ^(exec|execSync)$}
+            - pattern: execa.command($C, ...)
+            - pattern: execaCommand($C, ...)
+            # spawn / execFile only run a shell when asked to
+            - pattern: 'spawn($C, ..., {..., shell: true, ...})'
+            - pattern: '$CP.spawn($C, ..., {..., shell: true, ...})'
+            - pattern: 'spawnSync($C, ..., {..., shell: true, ...})'
+            - pattern: '$CP.spawnSync($C, ..., {..., shell: true, ...})'
+        - focus-metavariable: $C
+
+# -----------------------------------------------------------------------------
+# Code injection: eval, new Function, vm, and template compiled from user input
+# -----------------------------------------------------------------------------
+#   eval(req.body.expr)                         <- runs any JavaScript
+#   ejs.render(req.body.template, data)         <- server-side template injection
+- id: code-injection-eval-or-template
+  mode: taint
+  languages: [javascript, typescript]
+  severity: ERROR
+  message: >-
+    Possible code / template injection: client data is evaluated as code or
+    compiled as a template. Never eval user input; render fixed templates with
+    user data as variables instead.
+  metadata:
+    bug-class: code-injection
+    title: Code eval / server-side template injection
+    cwe: "CWE-94: Code Injection"
+    base-confidence: 65
+    teaching-note: >-
+      For eval try 7*7 then require('child_process').execSync('id').toString().
+      For templates try the engine's syntax: <%= 7*7 %> (EJS), #{7*7} (Pug),
+      {{7*7}} (Handlebars/Nunjucks). 49 in the response means it ran.
+  pattern-sources:
+    - patterns:
+        - pattern-either:
+            - pattern: $REQ.params
+            - pattern: $REQ.query
+            - pattern: $REQ.body
+        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+  pattern-sanitizers:
+    - pattern-either:
+        - pattern: parseInt(...)
+        - pattern: Number(...)
+        - pattern: JSON.parse(...)
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - pattern: eval($C)
+            - pattern: new Function(..., $C)
+            - pattern: Function(..., $C)
+            - pattern: setTimeout($C, ...)
+            - pattern: setInterval($C, ...)
+            - patterns:
+                - pattern: $VM.$RUN($C, ...)
+                - metavariable-regex: {metavariable: $VM, regex: ^(vm|vm2|VM|NodeVM|sandbox)$}
+                - metavariable-regex: {metavariable: $RUN, regex: ^(runInNewContext|runInThisContext|runInContext|compileFunction|run)$}
+            - pattern: new $VM.Script($C, ...)
+            - patterns:
+                - pattern: $E.$R($C, ...)
+                - metavariable-regex: {metavariable: $E, regex: (?i)^(ejs|pug|jade|nunjucks|env|mustache|handlebars|hbs|eta|dot|_|lodash|swig|twig|velocityjs|liquid|engine)$}
+                - metavariable-regex: {metavariable: $R, regex: ^(render|renderString|compile|template|parseAndRender|parse)$}
+        - focus-metavariable: $C
+        # setTimeout(fn, ms) with a function is fine; only strings are evaluated
+        - pattern-not: "($A) => $B"
+        - pattern-not: function (...) { ... }
+
+# -----------------------------------------------------------------------------
+# Template options from the client: res.render('page', req.query)
+# -----------------------------------------------------------------------------
+# Passing the whole query/body as template locals lets the client set engine
+# OPTIONS too. With EJS this has led to RCE (e.g. settings[view options]...).
+- id: code-injection-render-with-request-object
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: >-
+    The whole request object is passed to res.render() as template locals. The
+    client may control template engine options (known RCE path in EJS). Pass
+    only the fields you need.
+  metadata:
+    bug-class: code-injection
+    title: Template options from the request
+    cwe: "CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine"
+    base-confidence: 50
+    teaching-note: >-
+      Check the engine and its version. For EJS, search for the known
+      "settings[view options][outputFunctionName]" payloads and test them
+      against your local copy.
+  patterns:
+    - pattern-either:
+        - pattern: $RES.render($V, $REQ.query, ...)
+        - pattern: $RES.render($V, $REQ.body, ...)
+        - pattern: $RES.render($V, {..., ...$REQ.query, ...}, ...)
+        - pattern: $RES.render($V, {..., ...$REQ.body, ...}, ...)
+    - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}

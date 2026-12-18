@@ -1,0 +1,181 @@
+# =============================================================================
+#  Rules about WHERE the server goes: files on disk, other URLs, redirects
+# =============================================================================
+#    path traversal : client picks a file path       -> ../../etc/passwd
+#    SSRF           : client picks a URL the server fetches -> http://169.254.169.254/
+#    open redirect  : client picks where the browser is sent -> https://evil.example
+# =============================================================================
+
+rules:
+
+# -----------------------------------------------------------------------------
+# Path traversal
+# -----------------------------------------------------------------------------
+#   res.sendFile(path.join(__dirname, 'uploads', req.query.name))   <- bug: name=../../.env
+#   res.sendFile(req.query.name, { root: 'uploads' })               <- Express blocks ../ above root
+#   path.basename(req.query.name)                                   <- strips directories: safe
+- id: path-traversal-request-in-file-path
+  mode: taint
+  languages: [javascript, typescript]
+  severity: ERROR
+  message: >-
+    Possible path traversal: client data reaches a file path used by $SINK.
+    Use path.basename(), or resolve the path and check it stays inside the
+    intended folder.
+  metadata:
+    bug-class: path-traversal
+    title: Path traversal / arbitrary file read or write
+    cwe: "CWE-22: Path Traversal"
+    base-confidence: 55
+    teaching-note: >-
+      Try ../ sequences: ../../../../etc/passwd, then URL-encoded %2e%2e%2f and
+      ..%2f, and absolute paths like /etc/passwd. For write/delete sinks,
+      only test in your lab.
+  pattern-sources:
+    - patterns:
+        - pattern-either:
+            - pattern: $REQ.params
+            - pattern: $REQ.query
+            - pattern: $REQ.body
+            - pattern: $REQ.headers
+        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+  pattern-sanitizers:
+    - pattern-either:
+        - pattern: path.basename(...)
+        - pattern: basename(...)
+        - pattern: sanitize(...)
+        - pattern: sanitizeFilename(...)
+        - pattern: filenamify(...)
+        - pattern: parseInt(...)
+        - pattern: Number(...)
+        - pattern: uuidValidate(...)
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - patterns:
+                - pattern: $RES.$SINK($P, ...)
+                - metavariable-regex: {metavariable: $SINK, regex: ^(sendFile|sendfile|download)$}
+                # with { root } Express/send refuses paths that climb above root
+                - pattern-not: '$RES.$SINK($P, {..., root: $R, ...}, ...)'
+                - pattern-not: '$RES.$SINK($P, $N, {..., root: $R, ...}, ...)'
+            - patterns:
+                - pattern: $FS.$SINK($P, ...)
+                - metavariable-regex: {metavariable: $FS, regex: ^(fs|fsp|fse|fsExtra|fsPromises|promises|fs\.promises)$}
+                - metavariable-regex:
+                    metavariable: $SINK
+                    regex: ^(readFile|readFileSync|createReadStream|createWriteStream|writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rm|rmSync|rmdir|readdir|readdirSync|copyFile|copyFileSync|rename|renameSync|open|openSync|readJson|readJsonSync|outputFile|remove|removeSync|copy|move|access|existsSync|stat|statSync)$
+            - patterns:
+                - pattern: $SINK($P, ...)
+                - metavariable-regex: {metavariable: $SINK, regex: ^(readFile|readFileSync|createReadStream|createWriteStream|writeFile|writeFileSync|unlink|unlinkSync)$}
+        - focus-metavariable: $P
+
+# -----------------------------------------------------------------------------
+# SSRF: the server fetches a URL the client chose
+# -----------------------------------------------------------------------------
+#   const r = await axios.get(req.query.url)          <- bug: url=http://169.254.169.254/latest/meta-data/
+#   fetch('https://api.example.com/q?s=' + req.query.s)  <- host is fixed: not flagged
+- id: ssrf-request-controls-fetched-url
+  mode: taint
+  languages: [javascript, typescript]
+  severity: ERROR
+  message: >-
+    Possible SSRF: client data controls the URL fetched with $CALL. Allow only
+    known hosts, and block internal addresses (127.0.0.1, 10.x, 169.254.x...).
+  metadata:
+    bug-class: ssrf
+    title: Server-side request forgery (SSRF)
+    cwe: "CWE-918: Server-Side Request Forgery"
+    base-confidence: 55
+    teaching-note: >-
+      Point the parameter at a server you control in your lab and watch for the
+      request. Then try http://127.0.0.1:<port>/, http://localhost/ and cloud
+      metadata http://169.254.169.254/. Redirects and DNS tricks can bypass filters.
+  pattern-sources:
+    - patterns:
+        - pattern-either:
+            - pattern: $REQ.params
+            - pattern: $REQ.query
+            - pattern: $REQ.body
+        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+  pattern-sanitizers:
+    # numbers cannot change the host
+    - pattern-either:
+        - pattern: Number(...)
+        - pattern: parseInt(...)
+        - pattern: parseFloat(...)
+    # a fixed scheme + host in front: the client only picks the path, not the server
+    - patterns:
+        - pattern: $LIT + $X
+        - metavariable-regex:
+            metavariable: $LIT
+            regex: ^["'`]https?://[^/"'`]+/
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - pattern: fetch($U, ...)
+            - pattern: axios($U, ...)
+            - pattern: got($U, ...)
+            - pattern: request($U, ...)
+            - pattern: needle($M, $U, ...)
+            - pattern: 'axios({..., url: $U, ...})'
+            - pattern: 'axios.request({..., url: $U, ...})'
+            - patterns:
+                - pattern: $CALL($U, ...)
+                - metavariable-regex:
+                    metavariable: $CALL
+                    regex: ^(axios|got|request|superagent|needle|http|https|undici|ky|phin|nodeFetch)\.(get|post|put|patch|delete|head|options|request|stream)$
+        - focus-metavariable: $U
+
+# -----------------------------------------------------------------------------
+# Open redirect
+# -----------------------------------------------------------------------------
+#   res.redirect(req.query.next)            <- bug: next=https://evil.example
+#   res.redirect('/app/' + req.query.page)  <- fixed path prefix: not this bug
+- id: open-redirect-request-controls-location
+  mode: taint
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: >-
+    Possible open redirect: client data decides where res.redirect / Location
+    sends the browser. Allow only relative paths (one leading /, not //) or a
+    list of known URLs.
+  metadata:
+    bug-class: open-redirect
+    title: Open redirect
+    cwe: "CWE-601: Open Redirect"
+    base-confidence: 45
+    teaching-note: >-
+      Try next=https://example.org, then bypasses: //example.org, /\example.org,
+      https:example.org, /%2f%2fexample.org. Alone it is often low severity;
+      it matters most in login / OAuth flows (token theft).
+  pattern-sources:
+    - patterns:
+        - pattern-either:
+            - pattern: $REQ.query
+            - pattern: $REQ.body
+            - pattern: $REQ.params
+        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+  pattern-sanitizers:
+    # A fixed literal in front pins the destination:
+    #   '/app/' + x   or   'https://me.example/' + x
+    - patterns:
+        - pattern: $LIT + $X
+        - metavariable-regex:
+            metavariable: $LIT
+            regex: ^["'`](/[^/\\]|https?://[^/]+/)
+    - pattern-either:
+        - pattern: encodeURIComponent(...)
+        - pattern: parseInt(...)
+        - pattern: Number(...)
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - pattern: $RES.redirect($U)
+            - pattern: $RES.redirect($CODE, $U)
+            - pattern: $RES.location($U)
+            - pattern: '$RES.writeHead($C, {..., Location: $U, ...})'
+            - pattern: '$RES.writeHead($C, {..., location: $U, ...})'
+            - pattern: $RES.setHeader("Location", $U)
+            - pattern: $RES.set("Location", $U)
+            - pattern: $RES.header("Location", $U)
+        - focus-metavariable: $U

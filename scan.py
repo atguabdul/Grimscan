@@ -1,0 +1,648 @@
+#!/usr/bin/env python3
+"""
+nodehound: find and rank possible security bugs (IDOR, injection, SSRF, path traversal,
+open redirect) in Node.js / Express code.
+
+    python3 scan.py https://github.com/owner/repo [owner/other ...]
+    python3 scan.py --repos repos.txt
+    python3 scan.py --local ./some/folder
+
+What it does, step by step
+  1. Shallow-clones each GitHub repo into a scratch folder (or uses --local).
+  2. Runs the Semgrep rules in rules/ on the code. Semgrep only READS the
+     code; nothing from the target project is ever executed.
+  3. For every finding, reads the surrounding handler function and its route
+     (verb, path, middleware) and computes a confidence score from 1 to 99.
+  4. Writes report.md (for you to read) and report.json (for other tools),
+     strongest leads first.
+
+The score is a reading order, not a verdict. A high score means "read this
+one first", never "this is a CVE". Always confirm by hand in your lab.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RULES = HERE / "rules"
+
+# Folders that are never production code. Findings there are noise.
+EXCLUDES = [
+    "node_modules", "dist", "build", "coverage", ".next", "vendor", "public",
+    "test", "tests", "__tests__", "spec", "e2e", "cypress", "fixtures",
+    "examples", "example", "docs", "*.min.js", "*.test.js", "*.spec.js",
+    "*.test.ts", "*.spec.ts", "*.d.ts", "migrations", "seeders", "seeds",
+]
+
+# --- signals the ranker looks for (plain regexes over the source text) -------
+
+# Ways an Express app says "this is the logged-in user".
+IDENTITY = re.compile(
+    r"\b(req|request)\s*\.\s*(user|session|auth|userId|currentUser|account)\b"
+    r"|\bres\s*\.\s*locals\s*\.\s*(user|userId|account)\b"
+)
+# An identity value being COMPARED with something = a likely ownership check.
+OWNERSHIP_COMPARE = re.compile(
+    r"(===|!==|==|!=)\s*[^;\n]{0,60}\b(req|request)\.(user|session|auth|userId|currentUser)\b"
+    r"|\b(req|request)\.(user|session|auth|userId|currentUser)\b[\w.\[\]'\"()]*\s*(===|!==|==|!=)"
+    r"|\.equals\(\s*(req|request)\.(user|session)"
+    r"|\b(req|request)\.(user|session)[\w.]*\.equals\("
+    r"|\b(ensureOwner|checkOwner|assertOwner|isOwner|canAccess|authorize|checkPermission|can)\s*\("
+    r"|\bres\.locals\.user[\w.]*\s*(===|!==|==|!=)"
+)
+ROLE_CHECK = re.compile(r"\b(isAdmin|is_admin|role|roles|permissions?|scopes?)\b")
+# Middleware names that mean "you must be logged in" (authentication only).
+AUTHN_MW = re.compile(
+    r"(?i)\b(auth\w*|protect\w*|verify\w*|jwt\w*|passport\.authenticate|ensure(Logged|Auth)\w*|"
+    r"isAuthenticated|isAuthorized|isLoggedIn|requireLogin|requireUser|loggedIn|authenticated|session)\b"
+)
+# Middleware names that mean "you must own this / have the right role" (authorization).
+AUTHZ_MW = re.compile(
+    r"\b(?!isAuthori[sz]ed\b)("
+    r"\w*[Oo]wn(er|ership)\w*|isSelf|sameUser|"
+    r"\w*[Aa]uthori[sz]\w*|\w*[Pp]ermi(ssion|t)\w*|checkPerm\w*|"
+    r"can[A-Z]\w*|can|acl\w*|ACL|\w*[Rr]ole\w*|\w*[Aa]dmin\w*|\w*[Pp]olicy\w*|"
+    r"(has|check|ensure|require|verify)[A-Z]?\w*[Aa]ccess\w*|[Aa]bility\w*"
+    r")\b"
+)
+# Records that hurt when leaked or changed.
+SENSITIVE = re.compile(
+    r"(?i)(user|account|order|invoice|payment|transaction|message|chat|document|file|"
+    r"address|profile|card|billing|receipt|ticket|note|token|key|secret|wallet|basket|cart|"
+    r"report|contract|patient|record|statement|subscription|customer|employee)"
+)
+WRITE_METHOD = re.compile(
+    r"\.(findByIdAnd(Update|Delete|Remove)|findOneAnd(Update|Delete|Remove|Replace)|update\w*|"
+    r"upsert|replaceOne|delete\w*|destroy|remove)\s*\("
+)
+TEST_PATH = re.compile(r"(?i)(^|/)(test|tests|spec|__tests__|mock|mocks|fixtures?|seed|scripts?|examples?|demo)(/|$)|\.(test|spec)\.[jt]s$")
+
+RULE_BASE = {
+    "idor-id-from-request-reaches-db-query": 40,
+    "idor-owner-id-from-client": 55,
+}
+RULE_SHORT = {
+    "idor-id-from-request-reaches-db-query": "id from request -> DB",
+    "idor-owner-id-from-client": "owner id from client",
+}
+
+# How to confirm each class by hand, in your own lab. Shown under every lead.
+CHECK_BY_HAND = {
+    "idor": "log in as user A, send this request with an id that belongs to user B. Data or a change for B means IDOR.",
+    "sqli": "send a single quote ' or ' OR 1=1-- in this value. An SQL error or more rows than expected means SQL injection.",
+    "nosqli": "send the value as an object, e.g. JSON {\"$ne\": null} or ?field[$ne]=x. Getting a record you should not get means NoSQL injection.",
+    "cmdi": "add ;id or $(id) or `sleep 5` to the value. Command output or a 5 second delay means command injection.",
+    "code-injection": "send 7*7 (or {{7*7}} / <%= 7*7 %> for templates). Seeing 49 means code / template injection.",
+    "path-traversal": "send ../../../../etc/passwd (also URL-encoded %2e%2e%2f). Reading a file outside the folder means path traversal.",
+    "ssrf": "point the URL at a server you control, then at http://127.0.0.1 and http://169.254.169.254/. A hit on your server or internal data means SSRF.",
+    "open-redirect": "set the value to https://example.com or //example.com. Landing on that site means open redirect.",
+}
+
+# Signals for non-IDOR classes, judged on the code line and the handler.
+CLASS_SANITIZER = {
+    "sqli": re.compile(r"(?i)\b(escape|escapeId|format|sqlstring|knex\.raw\([^,]+,\s*\[)"),
+    "nosqli": re.compile(r"(?i)(mongo-?sanitize|sanitizeFilter|express-mongo-sanitize|typeof\s+\w+\s*[!=]==\s*['\"]string)"),
+    "cmdi": re.compile(r"(?i)(shell-?quote|shellescape|execFile)"),
+    "path-traversal": re.compile(r"(?i)(path\.(normalize|resolve)\(.*\)\.startsWith|startsWith\(|\.\.\/|includes\(['\"]\.\.['\"]\))"),
+    "ssrf": re.compile(r"(?i)(allow-?list|whitelist|isPrivate|isInternal|new URL\(.*\)\.(host|hostname))"),
+    "open-redirect": re.compile(r"(?i)(allow-?list|whitelist|startsWith\(['\"]/['\"]\)|isSafeUrl|isRelative)"),
+}
+ADMIN_ONLY = re.compile(r"(?i)(isAdmin|requireAdmin|adminOnly|ensureAdmin|role\s*[=!]==?\s*['\"]admin|/admin\b)")
+
+
+VERSION = "0.3.0"
+
+
+def log(msg):
+    print(f"[nodehound] {msg}", file=sys.stderr)
+
+
+# --- step 1: get the code ------------------------------------------------------
+
+NAME_PART = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+
+
+def repo_name(spec):
+    """Accept https://github.com/owner/repo(.git)(/tree/...), git@github.com:owner/repo or owner/repo."""
+    spec = spec.strip()
+    m = re.search(r"github\.com[/:]([^/\s]+)/([^/\s#?]+)", spec) or re.fullmatch(r"([^/\s]+)/([^/\s]+)", spec)
+    if not m:
+        raise ValueError(f"not a GitHub repo: {spec}")
+    owner, repo = m.group(1), re.sub(r"\.git$", "", m.group(2))
+    # Refuse anything that could escape the work folder or confuse git (.., options, odd characters).
+    for part in (owner, repo):
+        if not NAME_PART.match(part) or part in (".", "..") or part.startswith("-"):
+            raise ValueError(f"suspicious repo name: {spec}")
+    return f"{owner}/{repo}"
+
+
+def clone(spec, workdir, timeout):
+    """Shallow clone. Returns (name, path, created_now)."""
+    name = repo_name(spec)
+    dest = workdir / name.replace("/", "__")
+    if (dest / ".git").is_dir():
+        log(f"reusing existing clone of {name}")
+        return name, dest, False
+    if dest.exists():
+        shutil.rmtree(dest)  # leftover from an interrupted clone
+    log(f"cloning {name} (shallow)")
+    cmd = ["git",
+           "-c", f"core.hooksPath={os.devnull}",   # never run hooks
+           "-c", "core.symlinks=false",              # symlinks become plain files: nothing points outside the clone
+           "-c", "protocol.file.allow=never",
+           "clone", "--depth", "1", "--single-branch", "--no-tags",
+           "--no-recurse-submodules", "--quiet",
+           f"https://github.com/{name}.git", str(dest)]
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
+    try:
+        subprocess.run(cmd, check=True, timeout=timeout, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    except subprocess.TimeoutExpired:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise RuntimeError(f"clone took longer than {timeout}s")
+    except subprocess.CalledProcessError as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise RuntimeError(f"git clone failed: {(e.stderr or '').strip()[-300:] or 'repo not found or private?'}")
+    return name, dest, True
+
+
+# --- step 2: run semgrep -------------------------------------------------------
+
+def run_semgrep(target, timeout):
+    cmd = ["semgrep", "scan", "--config", str(RULES), "--json", "--quiet",
+           "--metrics=off", "--disable-version-check", "--timeout", "30",
+           "--max-target-bytes", "1500000", "--jobs", str(os.cpu_count() or 2)]
+    for e in EXCLUDES:
+        cmd += ["--exclude", e]
+    cmd.append(str(target))
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"semgrep took longer than {timeout}s (try --scan-timeout)")
+    # Semgrep exits 0 (clean) or 1 (findings); other codes can still carry usable JSON.
+    try:
+        data = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"semgrep failed ({p.returncode}): {p.stderr.strip()[-800:]}")
+    scanned = data.get("paths", {}).get("scanned", [])
+    return data.get("results", []), data.get("errors", []), len(scanned)
+
+
+# --- step 3: understand and score each finding ---------------------------------
+
+class FileCache:
+    """Reads source lines once. Refuses files outside the scanned folder."""
+
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.cache = {}
+
+    def lines(self, path):
+        if path not in self.cache:
+            p = Path(path).resolve()
+            if p != self.root and self.root not in p.parents:
+                self.cache[path] = []
+            else:
+                try:
+                    self.cache[path] = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    self.cache[path] = []
+        return self.cache[path]
+
+    def text(self, path, start, end):
+        return "\n".join(self.lines(path)[start - 1:end])
+
+
+def handler_name(first_line):
+    """Guess the name of a handler from the line where it starts."""
+    for pat in (r"function\s+(\w+)", r"(?:exports|module\.exports)\.(\w+)\s*=",
+                r"(\w+)\s*[:=]\s*(?:async\s*)?(?:function|\()", r"^\s*(?:async\s+)?(\w+)\s*\("):
+        m = re.search(pat, first_line)
+        if m and m.group(1) not in ("function", "async", "if", "for", "while", "return"):
+            return m.group(1)
+    return None
+
+
+def split_args(call_text):
+    """Very small argument splitter for router.get('/x', a, b, (req,res)=>...)."""
+    inner = call_text[call_text.find("(") + 1:]
+    args, depth, cur, quote = [], 0, "", None
+    for ch in inner:
+        if quote:
+            cur += ch
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif ch == "," and depth == 0:
+            args.append(cur.strip())
+            cur = ""
+            continue
+        cur += ch
+    if cur.strip():
+        args.append(cur.strip())
+    return args
+
+
+def mw_names(args):
+    """Keep middleware that has a NAME (protect, isOwner, security.isAuthorized()).
+    Inline functions and option objects are dropped: their bodies would trigger
+    the keyword checks by accident (e.g. a header called Permissions-Policy)."""
+    out = []
+    for a in args:
+        a = a.strip()
+        m = re.match(r"^(?!function\b|async\b)([A-Za-z_$][\w$.]*)(\([^()]{0,40}\))?", a)
+        if m and "=>" not in a.split("(")[0]:
+            out.append(m.group(0))
+    return out
+
+
+def build_context(results, files, root):
+    handlers, routes = [], []
+    for r in results:
+        cid = r["check_id"].split(".")[-1]
+        path = r["path"]
+        if cid == "idor-context-handler":
+            s, e = r["start"]["line"], r["end"]["line"]
+            lines = files.lines(path)
+            name = handler_name(lines[s - 1]) if lines else None
+            # Factory style:  export function getBasket () { return (req, res) => {...} }
+            # The arrow has no name, so look a few lines up for the outer function.
+            back = s - 2
+            while name is None and back >= max(0, s - 6):
+                m = re.search(r"function\s+(\w+)|(\w+)\s*[:=]\s*(?:async\s*)?\(?\s*\)?\s*=>", lines[back])
+                if m:
+                    name = m.group(1) or m.group(2)
+                back -= 1
+            handlers.append({"path": path, "start": s, "end": e, "name": name})
+        elif cid == "idor-context-router-use":
+            s = r["start"]["line"]
+            args = split_args(files.text(path, s, r["end"]["line"]))
+            routes.append({"path": path, "start": s, "end": r["end"]["line"], "verb": "FILEUSE",
+                           "route": "", "middleware": mw_names(args), "last": "", "text": ""})
+        elif cid == "idor-context-route":
+            s, e = r["start"]["line"], r["end"]["line"]
+            txt = files.text(path, s, e)
+            args = split_args(txt)
+            verb_m = re.search(r"\.(get|post|put|patch|delete|all|use)\s*\(", txt)
+            routes.append({"path": path, "start": s, "end": e,
+                           "verb": verb_m.group(1).upper() if verb_m else "?",
+                           "route": args[0].strip("'\"`") if args else "?",
+                           "middleware": mw_names(args[1:-1]) if len(args) > 2 else [],
+                           "last": args[-1] if args else "",
+                           "text": txt})
+    return handlers, routes
+
+
+def enclosing_handler(f, handlers):
+    best = None
+    for h in handlers:
+        if h["path"] == f["path"] and h["start"] <= f["line"] <= h["end"]:
+            if best is None or (h["end"] - h["start"]) < (best["end"] - best["start"]):
+                best = h
+    return best
+
+
+def prefix_middleware(route, routes):
+    """Middleware added with app.use('/rest/basket', auth) also guards /rest/basket/:id."""
+    mws = []
+    for u in routes:
+        if u["verb"] != "USE":
+            continue
+        prefix = u["route"].split(":")[0].rstrip("/*")
+        if prefix and route["route"].startswith(prefix):
+            mws += u["middleware"] + (mw_names([u["last"]]) if u["last"] and u["last"] != u["route"] else [])
+    return list(dict.fromkeys(mws))  # drop duplicates, keep order
+
+
+def file_middleware(route, routes):
+    """router.use(protect) guards every route registered after it in the same file."""
+    mws = []
+    for u in routes:
+        if u["verb"] == "FILEUSE" and u["path"] == route["path"] and u["start"] < route["start"]:
+            mws += u["middleware"]
+    return mws
+
+
+def route_for(f, handler, routes):
+    r = _route_for(f, handler, [x for x in routes if x["verb"] not in ("USE", "FILEUSE")])
+    if r:
+        extra = file_middleware(r, routes) + prefix_middleware(r, routes)
+        r = dict(r, middleware=list(dict.fromkeys(r["middleware"] + extra)))
+    return r
+
+
+def _route_for(f, handler, routes):
+    # inline handler: the route call contains the finding
+    inline = [r for r in routes if r["path"] == f["path"] and r["start"] <= f["line"] <= r["end"]]
+    if inline:
+        return min(inline, key=lambda r: r["end"] - r["start"])
+    # controller handler: a route anywhere that names the handler as its last argument
+    if handler and handler.get("name"):
+        n = re.compile(rf"\b{re.escape(handler['name'])}\b")
+        named = [r for r in routes if n.search(r["last"])]
+        if len(named) == 1:
+            return named[0]
+    return None
+
+
+def score(f, handler, route, files):
+    """Return (confidence, reasons). Each reason teaches why the score moved."""
+    reasons = []
+    conf = max(RULE_BASE.get(rid, 40) for rid in f["rules"])
+    if "idor-owner-id-from-client" in f["rules"]:
+        reasons.append(("+", "the owner/user id comes from the client (params/query/body), not from the session"))
+    else:
+        reasons.append(("+", "a value from the request reaches a database call"))
+    if len(f["rules"]) > 1:
+        conf += 5
+
+    code = f["code"]
+    htext = files.text(f["path"], handler["start"], handler["end"]) if handler else code
+
+    if WRITE_METHOD.search(code):
+        conf += 15
+        reasons.append(("+", "the call CHANGES or DELETES data (worse impact than a read)"))
+    elif route and route["verb"] in ("PUT", "PATCH", "DELETE"):
+        conf += 10
+        reasons.append(("+", f"route method is {route['verb']} (changes data)"))
+
+    if re.search(r"\b(req|request)\.params\b", code) or (route and ":" in route["route"]):
+        conf += 5
+        reasons.append(("+", "the id is in the URL path (easy to change, e.g. /orders/42 -> /orders/43)"))
+
+    if re.search(r"[(,]\s*(req|request)\.(query|body)\s*[,)]", code):
+        conf += 15
+        reasons.append(("+", "the client controls the WHOLE filter object (e.g. ?owner=anyone)"))
+
+    if SENSITIVE.search(code):
+        conf += 10
+        reasons.append(("+", "the record looks sensitive (user, order, invoice, message...)"))
+
+    mws = route["middleware"] if route else []
+    # judge middleware by NAME only (security.isAuthorized), not by its options
+    mw_text = " ".join(m.split("(")[0] for m in mws)
+    has_authn = bool(AUTHN_MW.search(mw_text))
+    has_authz = bool(AUTHZ_MW.search(mw_text))
+    uses_identity = bool(IDENTITY.search(htext))
+    compares_identity = bool(OWNERSHIP_COMPARE.search(htext))
+
+    if has_authz:
+        conf -= 35
+        reasons.append(("-", f"route has middleware that may check ownership/role: {mw_text[:80]}"))
+    if compares_identity:
+        conf -= 35
+        reasons.append(("-", "the handler compares something with the logged-in user (likely an ownership check, verify it)"))
+    elif ROLE_CHECK.search(htext) and uses_identity:
+        conf -= 10
+        reasons.append(("-", "the handler checks a role/permission (may be admin-only)"))
+
+    if not compares_identity and not has_authz:
+        if has_authn or uses_identity:
+            conf += 15
+            reasons.append(("+", "user must log in, but no ownership check was found: the classic IDOR shape"))
+        elif route:
+            conf -= 10
+            reasons.append(("?", "no login check seen on this route: either a public resource or missing auth entirely"))
+        else:
+            reasons.append(("?", "route not found (handler may be registered elsewhere): check its middleware by hand"))
+
+    # api.users.update(req, {...}): the whole request (with req.user inside) is handed on,
+    # so the called function may do the ownership check itself. Follow it before trusting it.
+    if re.search(r"[(,]\s*(req|request)\s*[,)]", code):
+        conf -= 20
+        reasons.append(("-", "the whole request object is passed on, so the called function may check ownership: open it and follow"))
+
+    if TEST_PATH.search(f["path"]):
+        conf -= 30
+        reasons.append(("-", "file looks like test/demo/script code"))
+
+    return max(1, min(99, conf)), reasons
+
+
+def score_generic(f, handler, route, files):
+    """Score for every class except IDOR. Base comes from the rule's metadata."""
+    cls, title = f["class"], f["title"]
+    conf = max(f["bases"]) if f["bases"] else 45
+    reasons = [("+", f"a value from the request reaches a dangerous call ({title})")]
+    if len(f["rules"]) > 1:
+        conf += 5
+    code = f["code"]
+    htext = files.text(f["path"], handler["start"], handler["end"]) if handler else code
+
+    if re.search(r"\b(req|request)\.(query|body|params)\b", code):
+        conf += 5
+        reasons.append(("+", "the request value is used right on this line (short path, easy to confirm)"))
+    if re.search(r"\b(req|request)\.(headers|cookies)\b", code):
+        conf -= 5
+        reasons.append(("?", "the value comes from a header or cookie: check whether an attacker can set it"))
+
+    san = CLASS_SANITIZER.get(cls)
+    if san and san.search(htext):
+        conf -= 25
+        reasons.append(("-", "the handler seems to check or clean the value: read that check, it may be weak or bypassable"))
+
+    mws = route["middleware"] if route else []
+    mw_text = " ".join(m.split("(")[0] for m in mws)
+    has_authn = bool(AUTHN_MW.search(mw_text)) or bool(IDENTITY.search(htext))
+    if ADMIN_ONLY.search(mw_text + " " + (route["route"] if route else "") + " " + htext):
+        conf -= 15
+        reasons.append(("-", "looks admin-only: lower impact, the attacker needs an admin account"))
+    if route and not has_authn:
+        conf += 10
+        reasons.append(("+", "no login check seen on this route: anyone on the internet may reach it"))
+    elif route:
+        reasons.append(("?", "a logged-in user can reach it: still a bug, but needs an account"))
+    else:
+        reasons.append(("?", "route not found (handler may be registered elsewhere): check how it is reached"))
+
+    if TEST_PATH.search(f["path"]):
+        conf -= 30
+        reasons.append(("-", "file looks like test/demo/script code"))
+    return max(1, min(99, conf)), reasons
+
+
+def level(c):
+    return "HIGH" if c >= 70 else "MEDIUM" if c >= 45 else "LOW"
+
+
+def analyse(repo, root, results, files):
+    handlers, routes = build_context(results, files, root)
+    merged = {}
+    for r in results:
+        cid = r["check_id"].split(".")[-1]
+        meta = r["extra"].get("metadata", {}) or {}
+        cls = meta.get("bug-class")
+        if not cls:  # helper rules in context.yaml have no bug-class
+            continue
+        key = (r["path"], r["start"]["line"], cls)
+        f = merged.setdefault(key, {"path": r["path"], "line": r["start"]["line"],
+                                    "end_line": r["end"]["line"], "rules": [], "bases": [],
+                                    "class": cls, "title": meta.get("title", cls),
+                                    "message": r["extra"].get("message", "")})
+        if cid not in f["rules"]:
+            f["rules"].append(cid)
+            f["bases"].append(int(meta.get("base-confidence", RULE_BASE.get(cid, 45))))
+    out = []
+    for f in merged.values():
+        f["code"] = files.text(f["path"], f["line"], f["end_line"])
+        h = enclosing_handler(f, handlers)
+        rt = route_for(f, h, routes)
+        if f["class"] == "idor":
+            conf, reasons = score(f, h, rt, files)
+        else:
+            conf, reasons = score_generic(f, h, rt, files)
+        lines = files.lines(f["path"])
+        ctx_start = max(1, f["line"] - 3)
+        ctx_end = min(len(lines), f["end_line"] + 3)
+        out.append({
+            "repo": repo,
+            "class": f["class"],
+            "title": f["title"],
+            "file": os.path.relpath(f["path"], root),
+            "line": f["line"],
+            "rules": f["rules"],
+            "confidence": conf,
+            "level": level(conf),
+            "route": f"{rt['verb']} {rt['route']}" if rt else None,
+            "middleware": rt["middleware"] if rt else None,
+            "handler": h["name"] if h else None,
+            "reasons": [f"{s} {t}" for s, t in reasons],
+            "code": f["code"].strip(),
+            "snippet": "\n".join(f"{n:>5} {'>' if f['line'] <= n <= f['end_line'] else ' '} {lines[n-1]}"
+                                 for n in range(ctx_start, ctx_end + 1)),
+        })
+    return out
+
+
+# --- step 4: reports ------------------------------------------------------------
+
+def write_reports(findings, summary, outdir, min_conf):
+    outdir.mkdir(parents=True, exist_ok=True)
+    findings.sort(key=lambda x: (-x["confidence"], x["repo"], x["file"], x["line"]))
+    (outdir / "report.json").write_text(json.dumps({"summary": summary, "findings": findings}, indent=2), encoding="utf-8")
+
+    shown = [f for f in findings if f["confidence"] >= min_conf]
+    md = ["# nodehound report", "",
+          f"Generated {time.strftime('%Y-%m-%d %H:%M')}. "
+          "Scores are a reading order, not a verdict: confirm every lead by hand in your own lab.", "",
+          "| Repo | Files scanned | Findings | High | Medium | Low |", "|---|---|---|---|---|---|"]
+    for s in summary:
+        md.append(f"| {s['repo']} | {s['files_scanned']} | {s['findings']} | {s['high']} | {s['medium']} | {s['low']} |")
+    by_class = {}
+    for f in findings:
+        c = by_class.setdefault(f["class"], {"title": f["title"], "n": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0})
+        c["n"] += 1
+        c[f["level"]] += 1
+    md += ["", "### By bug class", "", "| Class | Findings | High | Medium | Low |", "|---|---|---|---|---|"]
+    for cls, c in sorted(by_class.items(), key=lambda kv: -kv[1]["n"]):
+        md.append(f"| {cls} ({c['title']}) | {c['n']} | {c['HIGH']} | {c['MEDIUM']} | {c['LOW']} |")
+    md += ["", f"## Leads (confidence >= {min_conf}), strongest first", ""]
+    if not shown:
+        md.append("_No leads above the threshold._")
+    for i, f in enumerate(shown, 1):
+        md += [f"### {i}. [{f['level']} {f['confidence']}] {f['class']} | {f['repo']} : {f['file']}:{f['line']}", "",
+               f"- **Bug class:** {f['title']}",
+               f"- **Rule:** {', '.join(RULE_SHORT.get(r, r) for r in f['rules'])}",
+               f"- **Route:** {f['route'] or 'not found'}" + (f" (middleware: {', '.join(f['middleware'])})" if f['middleware'] else ""),
+               f"- **Handler:** {f['handler'] or 'anonymous'}",
+               "- **Why this score:**"]
+        md += [f"  - {r}" for r in f["reasons"]]
+        md += ["", "````js", f["snippet"], "````", "",
+               f"**Check by hand (in your own lab):** {CHECK_BY_HAND.get(f['class'], 'reproduce it locally before you report anything.')}", ""]
+    (outdir / "report.md").write_text("\n".join(md), encoding="utf-8")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="nodehound",
+                                 description="Find and rank possible security bugs (IDOR, SQLi, NoSQLi, command and "
+                                             "code injection, path traversal, SSRF, open redirect) in Node.js / Express apps.")
+    ap.add_argument("repos_args", nargs="*", metavar="REPO", help="GitHub URL or owner/repo")
+    ap.add_argument("--repos", help="text file with one GitHub repo per line (# for comments)")
+    ap.add_argument("--local", action="append", default=[], help="scan a local folder instead (repeatable)")
+    ap.add_argument("--workdir", default=str(HERE / ".work"), help="where clones go (default: ./.work)")
+    ap.add_argument("--out", default=str(HERE / "out"), help="report folder (default: ./out)")
+    ap.add_argument("--min-confidence", type=int, default=0, help="hide leads below this score in report.md")
+    ap.add_argument("--clone-timeout", type=int, default=600, help="seconds per clone (default 600)")
+    ap.add_argument("--scan-timeout", type=int, default=1800, help="seconds per repo scan (default 1800)")
+    ap.add_argument("--clean", action="store_true", help="delete the clones made in this run when done")
+    ap.add_argument("--version", action="version", version=f"nodehound {VERSION}")
+    a = ap.parse_args()
+
+    for tool, hint in (("semgrep", "python3 -m pip install semgrep"), ("git", "install git")):
+        if not shutil.which(tool):
+            sys.exit(f"{tool} not found. Fix: {hint}")
+
+    specs = list(a.repos_args)
+    if a.repos:
+        specs += [l.strip() for l in Path(a.repos).read_text(encoding="utf-8").splitlines()
+                  if l.strip() and not l.strip().startswith("#")]
+    if not specs and not a.local:
+        ap.error("give at least one GitHub repo, --repos FILE or --local DIR")
+
+    workdir = Path(a.workdir).resolve()
+    targets, created = [], []
+    if specs:
+        workdir.mkdir(parents=True, exist_ok=True)
+    for spec in dict.fromkeys(specs):  # skip duplicates
+        try:
+            name, path, new = clone(spec, workdir, a.clone_timeout)
+            targets.append((name, path))
+            if new:
+                created.append(path)
+        except Exception as e:  # keep going with the other repos
+            log(f"skip {spec}: {e}")
+    for d in a.local:
+        p = Path(d).resolve()
+        if not p.is_dir():
+            log(f"skip {d}: not a folder")
+            continue
+        targets.append((p.name, p))
+
+    all_findings, summary = [], []
+    try:
+        for name, root in targets:
+            log(f"scanning {name}")
+            try:
+                results, errors, n_scanned = run_semgrep(root, a.scan_timeout)
+            except Exception as e:
+                log(f"semgrep error on {name}: {e}")
+                summary.append({"repo": name, "error": str(e)[:200], "files_scanned": 0, "findings": 0,
+                                "high": 0, "medium": 0, "low": 0, "parse_errors": 0})
+                continue
+            found = analyse(name, root, results, FileCache(root))
+            all_findings += found
+            summary.append({"repo": name, "files_scanned": n_scanned, "findings": len(found),
+                            "high": sum(f["level"] == "HIGH" for f in found),
+                            "medium": sum(f["level"] == "MEDIUM" for f in found),
+                            "low": sum(f["level"] == "LOW" for f in found),
+                            "parse_errors": len(errors),
+                            "by_class": {c: sum(f["class"] == c for f in found) for c in sorted({f["class"] for f in found})}})
+            log(f"{name}: {len(found)} findings ({n_scanned} files scanned, {len(errors)} parse errors)")
+
+        out = Path(a.out)
+        write_reports(all_findings, summary, out, a.min_confidence)
+        log(f"report written to {out / 'report.md'} and {out / 'report.json'}")
+    finally:
+        if a.clean:  # only what THIS run cloned, never the whole --workdir
+            for p in created:
+                shutil.rmtree(p, ignore_errors=True)
+    return 0 if summary else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
