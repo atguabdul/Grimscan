@@ -124,7 +124,7 @@ Useful facts learned along the way:
    lodash `merge`/`set`/`defaultsDeep`.
 5. **JWT problems** (DONE, rules/jwt.yaml): `jwt.decode` used as if it verified,
    `algorithms` missing or containing `none`, hard-coded secrets.
-6. **Better per-class signals** in `score_generic()`: SSRF with a fixed host
+6. **Better per-class signals** (PARTLY DONE in 0.3.x: path allowlists/anchored regex, Express 5 query strings, SQL placeholder lists, no-auth + IDOR combo, optional-chaining ownership checks, token-set `req.body` fields; still open: SSRF fixed host, redirect allowlists, express-mongo-sanitize, lodash version) in `score_generic()`: SSRF with a fixed host
    but user-controlled path, redirect allowlists, `path.resolve(...).startsWith`
    checks, `express-mongo-sanitize` on the app, lodash version in
    `package.json`.
@@ -140,3 +140,23 @@ Useful facts learned along the way:
 
 `nodehound` (covers all of Node.js, not only IDOR; matches the Riffhound
 naming). Alternative if the name is taken: `sinkhound`.
+
+## 7. Lessons from the first real-world tryout (no project names on purpose)
+
+Run on about 60 open-source Express apps, read by hand at the top of each class:
+
+- missing-auth was mostly noise at first (thousands of warnings): auth names like
+  `requireAuth`/`adminAuth`, middleware passed as an array, app-wide `app.use(auth)`,
+  and frontend `api.post(...)` calls were not understood. Fixed in scan.py.
+- The most valuable signal was **no auth middleware + an id from the URL picking the
+  record on a write route**: that shape held a real, reportable bug. It now scores HIGH.
+- Common safe shapes that used to rank high: `${ids.map(() => '?').join(',')}`
+  placeholder lists, allowlist `.has()` / anchored regex `.test()` before `sendFile`,
+  auth middleware that overwrites `req.body.userId` from the token, and NoSQL operators
+  from `req.query` on Express 5 (simple query parser).
+- Careful: `${cols.map(c => `${c} = ?`)}` is only safe when `cols` is an allowlist.
+  Column names from `Object.keys(req.body)` are injectable; the rule still flags them.
+- Hardened, actively maintained apps (lots of comments about attacks) rarely have bugs at
+  the top of the list. Smaller self-hostable products with many hand-written routes are
+  where real bugs showed up.
+

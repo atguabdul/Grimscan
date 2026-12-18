@@ -79,6 +79,33 @@ check("one open mount", scan.guarded_mounts(route, [mount, direct], [guard]), Fa
 check("mounted prefix", scan.guarded_mounts(route, [mount], [dict(guard, route="/api/items")]), True)
 check("prefix boundary", scan.auth_context(dict(mount, middleware=[]), [dict(guard, route="/a")]), [])
 
+tree = {"app.js": "import api from './api.mjs'",
+        "api.mjs": "const { usersRouter: users } = require('./users')",
+        "users/index.ts": "import { settingsRoutes } from '../settings'",
+        "settings.cjs": ""}
+outer = dict(mount, last="api", args=["rateLimit", "authenticate", "api"])
+middle = dict(mount, path="api.mjs", last="users", args=["users"])
+inner = dict(mount, path="users/index.ts", last="settingsRoutes", args=["settingsRoutes"])
+graph = scan.mounted_files([outer, middle, inner], tree)
+leaf = dict(route, path="settings.cjs")
+check("nested guard", scan.guarded_mounts(leaf, graph["settings.cjs"], [], graph), True)
+outer["args"] = ["api"]
+check("nested earlier guard", scan.guarded_mounts(leaf, graph["settings.cjs"], [guard], graph), True)
+check("nested late guard", scan.guarded_mounts(leaf, graph["settings.cjs"], [dict(guard, start=5)], graph), False)
+graph["app.js"] = [dict(inner, path="settings.cjs")]
+check("mount cycle", scan.guarded_mounts(leaf, graph["settings.cjs"], [], graph), False)
+for depth in (5, 6):
+    chain = {i: [dict(mount, path=i + 1)] for i in range(depth)}
+    check(f"guard at depth {depth}", scan.guarded_mounts(
+        dict(route, path=0), chain[0], [dict(guard, path=depth)], chain), depth == 5)
+
+for path in ("/forgotpassword", "/resetpassword", "/verifymail", "/verify-email", "/signin",
+             "/loginWithGoogle", "/resend-confirmation", "/resendCode", "/invite/accept",
+             "/unsubscribeAll", "/auth", "/api/Auth/change"):
+    check(path, scan.score_missing_auth("POST", path, [], "", "app.js"), None)
+for path in ("/author", "/authors/edit", "/auth-settings", "/reauth", "/invite", "/notes/:login"):
+    check(path, scan.score_missing_auth("POST", path, [], "", "app.js") is not None, True)
+
 check("public webhook", scan.score_missing_auth("POST", "/api/WebHooks", [], "", "app.js"), None)
 check("handler verifies token", scan.score_missing_auth("ALL", "/items", [], "jwt.verify(token, key)", "app.js"), None)
 check("sensitive admin write in demo",

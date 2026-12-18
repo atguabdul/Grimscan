@@ -1,7 +1,6 @@
-# nodehound test run 2026-12-18 16:35 UTC, semgrep 1.190.0
+# nodehound test run 2026-12-18 17:22 UTC, semgrep 1.190.0
 
 ## 1. Rule tests: python3 tests/run_rule_tests.py (semgrep --test, checked for skipped files)
-(attempt 1: a semgrep worker crashed, retrying)
 17/17: ✓ All tests passed
 No tests for fixes found.
 
@@ -12,6 +11,11 @@ PASS
 file:line                          class           expected   flagged  score
 client\api.js:1                    missing-auth    SAFE       no       -
 client\api.js:2                    missing-auth    SAFE       no       -
+mounted\routes\open.js:3           missing-auth    VULN       yes      55
+mounted\routes\open.js:4           missing-auth    VULN       yes      65
+mounted\routes\open.js:5           missing-auth    SAFE       no       -
+mounted\routes\secure.js:3         missing-auth    SAFE       no       -
+mounted\routes\secure.js:4         missing-auth    SAFE       no       -
 routes\accounts.js:6               mass-assignment VULN       yes      55
 routes\accounts.js:12              mass-assignment SAFE       no       -
 routes\accounts.js:18              mass-assignment VULN       yes      50
@@ -90,7 +94,7 @@ routes\settings.js:18              prototype-pollution VULN       yes      60
 routes\settings.js:24              prototype-pollution SAFE       no       -
 routes\settings.js:30              prototype-pollution VULN       yes      55
 routes\settings.js:38              prototype-pollution SAFE       no       -
-routes\tools.js:13                 sqli            VULN       yes      75
+routes\tools.js:13                 sqli            VULN       yes      65
 routes\tools.js:17                 sqli            SAFE       no       -
 routes\tools.js:23                 nosqli          VULN       yes      70
 routes\tools.js:27                 nosqli          SAFE       no       -
@@ -111,19 +115,19 @@ routes\projects.js:29              nosqli          (none)     yes      60
 routes\projects.js:52              nosqli          (none)     yes      60
 routes\orders.js:15                mass-assignment (none)     yes      55
 routes\ranking.js:34               idor            (none)     yes      55
+routes\tools.js:13                 idor            (none)     yes      55
+routes\tools.js:17                 idor            (none)     yes      55
 express5\routes.js:4               nosqli          (none)     yes      50
 routes\tools.js:40                 missing-auth    (none)     yes      45
 routes\tools.js:43                 missing-auth    (none)     yes      45
 routes\tools.js:23                 idor            (none)     yes      40
 routes\tools.js:27                 idor            (none)     yes      40
 express5\routes.js:4               idor            (none)     yes      30
-routes\tools.js:13                 idor            (none)     yes      30
-routes\tools.js:17                 idor            (none)     yes      30
 middleware.js:6                    jwt             (none)     yes      15
 
-Real bugs caught : 43/43
+Real bugs caught : 45/45
 Known misses     : 1 (real bugs the tool cannot see yet; caught anyway: 0)
-Safe code flagged: 10/50  (scores [20, 20, 20, 20, 25, 30, 35, 40, 45, 55])
+Safe code flagged: 10/53  (scores [20, 20, 20, 20, 25, 30, 35, 40, 45, 55])
 
 class           caught   safe flagged  lowest real vs highest safe
 cmdi            1/1      0/1           80 vs 0  ok
@@ -131,12 +135,12 @@ code-injection  1/1      0/1           80 vs 0  ok
 idor            20/20     8/21          60 vs 55  ok
 jwt             4/4      0/4           55 vs 0  ok
 mass-assignment 3/3      0/3           50 vs 0  ok
-missing-auth    6/6      1/10          55 vs 30  ok
+missing-auth    8/8      1/13          55 vs 30  ok
 nosqli          1/1      0/1           70 vs 0  ok
 open-redirect   1/1      0/1           60 vs 0  ok
 path-traversal  1/1      1/2           70 vs 40  ok
 prototype-pollution 3/3      0/3           55 vs 0  ok
-sqli            1/1      0/2           75 vs 0  ok
+sqli            1/1      0/2           65 vs 0  ok
 ssrf            1/1      0/1           70 vs 0  ok
 PASS
 
@@ -214,6 +218,30 @@ ok   earlier guard: True
 ok   one open mount: False
 ok   mounted prefix: True
 ok   prefix boundary: []
+ok   nested guard: True
+ok   nested earlier guard: True
+ok   nested late guard: False
+ok   mount cycle: False
+ok   guard at depth 5: True
+ok   guard at depth 6: False
+ok   /forgotpassword: None
+ok   /resetpassword: None
+ok   /verifymail: None
+ok   /verify-email: None
+ok   /signin: None
+ok   /loginWithGoogle: None
+ok   /resend-confirmation: None
+ok   /resendCode: None
+ok   /invite/accept: None
+ok   /unsubscribeAll: None
+ok   /auth: None
+ok   /api/Auth/change: None
+ok   /author: True
+ok   /authors/edit: True
+ok   /auth-settings: True
+ok   /reauth: True
+ok   /invite: True
+ok   /notes/:login: True
 ok   public webhook: None
 ok   handler verifies token: None
 ok   sensitive admin write in demo: 20

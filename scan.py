@@ -79,8 +79,9 @@ AUTHN_CALL = re.compile(
     r"\b(?:passport\s*\.\s*authenticate|jwt\s*\.\s*verify|(?:req|request)\s*\.\s*isAuthenticated)\s*\("
 )
 PUBLIC_ROUTE = re.compile(
-    r"(?i)\b(login|logout|signin|signup|register|auth|token|refresh|forgot|reset|verify|"
-    r"confirm|callback|oauth|webhooks?|health|status|ping|contact|subscribe)\b"
+    r"(?i)login|logout|signin|signup|register|forgot|reset|verify|confirm|callback|oauth|"
+    r"webhook|health|ping|invite/accept|unsubscribe|resend|(?:^|/)auth(?:/|$)|"
+    r"\b(?:token|refresh|status|contact|subscribe)\b"
 )
 # Middleware names that mean "you must own this / have the right role" (authorization).
 AUTHZ_MW = re.compile(
@@ -328,8 +329,9 @@ def build_context(results, files, root):
             handlers.append({"path": path, "start": s, "end": e, "name": name})
         elif cid == "idor-context-router-use":
             s = r["start"]["line"]
-            args = split_args(files.text(path, s, r["end"]["line"]))
+            args = split_args(match_text(files, r))
             routes.append({"path": path, "start": s, "end": r["end"]["line"], "verb": "FILEUSE",
+                           "col": r["start"].get("col", 1),
                            "route": "", "middleware": mw_names(args), "last": "", "text": "", "args": args})
         elif cid == "idor-context-route":
             s, e = r["start"]["line"], r["end"]["line"]
@@ -634,28 +636,34 @@ def auth_middleware(args):
 
 def mounted_files(routes, sources):
     """Index local router mounts by module path, including extensionless imports."""
-    modules = {}
-    for path in sources:
-        p = Path(path).resolve()
-        modules[p] = modules[p.with_suffix("")] = path
-        if p.stem == "index":
-            modules[p.parent] = path
+    modules = {Path(path).resolve(): path for path in sources}
+    suffixes = ("", ".js", ".ts", ".mjs", ".cjs", "/index.js", "/index.ts")
     mounts = {}
-    require = r"""require\s*\(\s*['"](\.\.?/[^'"]+)['"]\s*\)"""
+    local = r"""['"](\.\.?/[^'"]+)['"]"""
+    require = r"\brequire\s*\(\s*" + local + r"\s*\)"
+    binding = r"(?<![\w$.])([\w$]+|\{[^{}]*\})"
+    bindings = {}
+    for path, source in sources.items():
+        names = bindings[path] = {}
+        for pattern, separator in ((binding + r"\s*=\s*" + require, ":"),
+                                   (r"\bimport\s+" + binding + r"\s+from\s*" + local, r"\bas\b")):
+            for spec, module in re.findall(pattern, source):
+                for item in spec.strip("{}").split(","):
+                    names[re.split(separator, item)[-1].strip()] = module
     for u in routes:
-        if u["verb"] != "USE":
+        if u["verb"] not in ("USE", "FILEUSE") or not u["args"]:
             continue
-        target = u["last"]
-        match = re.fullmatch(require, target)
-        if not match and re.fullmatch(r"[\w$]+", target):
-            name = re.escape(target)
-            source = sources[u["path"]]
-            match = (re.search(r"\b" + name + r"\s*=\s*" + require, source) or
-                     re.search(r"\bimport\s+" + name + r"""\s+from\s*['"](\.\.?/[^'"]+)['"]""", source))
-        if match:
-            child = modules.get((Path(u["path"]).parent / match.group(1)).resolve())
-            if child:
+        target = u["last"] or u["args"][-1]
+        match = re.fullmatch(r"(?:require|import)\s*\(\s*" + local + r"\s*\)", target)
+        module = match.group(1) if match else bindings[u["path"]].get(target)
+        if not module:
+            continue
+        base = (Path(u["path"]).parent / module).resolve()
+        for suffix in suffixes:
+            child = modules.get(Path(str(base) + suffix))
+            if child is not None:
                 mounts.setdefault(child, []).append(u)
+                break
     return mounts
 
 
@@ -663,7 +671,7 @@ def auth_context(route, uses):
     """Apply only earlier registrations in this file, matching whole path segments."""
     names = list(route["middleware"])
     for u in uses:
-        if u["path"] != route["path"] or u["start"] >= route["start"]:
+        if u["path"] != route["path"] or (u["start"], u.get("col", 1)) >= (route["start"], route.get("col", 1)):
             continue
         prefix = u["route"].split(":")[0].rstrip("/*")
         if not prefix or route["route"] == prefix or route["route"].startswith(prefix + "/"):
@@ -671,13 +679,17 @@ def auth_context(route, uses):
     return list(dict.fromkeys(names))
 
 
-def guarded_mounts(route, entries, uses):
+def guarded_mounts(route, entries, uses, mounts=None, seen=()):
     """Every mount must guard the full path, including the router-relative part."""
+    if len(seen) >= 5 or route.get("path") in seen:
+        return False
     for u in entries:
         path = u["route"].rstrip("/") + "/" + route["route"].lstrip("/")
         mount = dict(u, route=path, middleware=auth_middleware(u["args"][:-1]))
         if not any(AUTH_LIKE.search(m.split("(")[0]) for m in auth_context(mount, uses)):
-            return False
+            if not mounts or not guarded_mounts(mount, mounts.get(u["path"], []), uses,
+                                                 mounts, seen + (route.get("path"),)):
+                return False
     return bool(entries)
 
 
@@ -763,7 +775,7 @@ def analyse(repo, root, results, files):
     for rt in routes:
         if rt["verb"] in ("GET", "USE", "FILEUSE"):
             continue
-        if rt["path"] not in servers or guarded_mounts(rt, mounts.get(rt["path"], []), uses):
+        if rt["path"] not in servers or guarded_mounts(rt, mounts.get(rt["path"], []), uses, mounts):
             continue
         filename = os.path.relpath(rt["path"], root).replace("\\", "/")
         rt = dict(rt, middleware=auth_middleware(rt["args"][:-1]))
