@@ -21,6 +21,7 @@ one first", never "this is a CVE". Always confirm by hand in your lab.
 """
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -899,6 +900,33 @@ def write_reports(findings, summary, outdir, min_conf):
     (outdir / "report.sarif").write_text(json.dumps(sarif, indent=2), encoding="utf-8")
 
 
+def load_ignores(root):
+    ignores = {"globs": [], "classes": set()}
+    try:
+        lines = (root / ".grimscanignore").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return ignores
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith(("class:", "rule:")):
+            ignores["classes"].add(line.split(":", 1)[1].strip().lower())
+        else:
+            ignores["globs"].append(line)
+    return ignores
+
+
+def finding_ignored(file, cls, rules, ignores):
+    classes = ignores["classes"]
+    if cls.lower() in classes or any(rule.lower() in classes for rule in rules):
+        return True
+    path = file.replace("\\", "/")
+    basename = path.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatch(path, glob) or fnmatch.fnmatch(basename, glob)
+               for glob in ignores["globs"])
+
+
 def main():
     ap = argparse.ArgumentParser(prog="grimscan",
                                  description="Find and rank possible security bugs (IDOR, SQLi, NoSQLi, command and "
@@ -958,6 +986,8 @@ def main():
                                 "high": 0, "medium": 0, "low": 0, "parse_errors": 0})
                 continue
             found = analyse(name, root, results, FileCache(root))
+            ig = load_ignores(root)
+            found = [f for f in found if not finding_ignored(f["file"], f["class"], f["rules"], ig)]
             all_findings += found
             summary.append({"repo": name, "files_scanned": n_scanned, "findings": len(found),
                             "high": sum(f["level"] == "HIGH" for f in found),

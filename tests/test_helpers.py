@@ -171,5 +171,19 @@ with tempfile.TemporaryDirectory() as tmp:
         finding["class"] = "nosqli"
         check("Express 5 " + source, scan.score_generic(finding, None, None, files)[0], expected)
 
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    check("missing ignore file", scan.load_ignores(root), {"globs": [], "classes": set()})
+    (root / ".grimscanignore").write_text(
+        "# comment\n\nroutes/legacy.js\n*.test.js\nclass:idor\nrule: Custom-ID \n")
+    ig = scan.load_ignores(root)
+    check("ignore globs", ig["globs"], ["routes/legacy.js", "*.test.js"])
+    check("ignore path", scan.finding_ignored("routes/legacy.js", "x", [], ig), True)
+    check("ignore Windows path", scan.finding_ignored(r"routes\legacy.js", "x", [], ig), True)
+    check("ignore basename", scan.finding_ignored("src/app.test.js", "x", [], ig), True)
+    check("ignore class", scan.finding_ignored("app.js", "idor", [], ig), True)
+    check("ignore rule", scan.finding_ignored("app.js", "x", ["other", "CUSTOM-ID"], ig), True)
+    check("keep unmatched", scan.finding_ignored("app.js", "x", ["other"], ig), False)
+
 print("PASS" if not fails else f"FAIL ({fails})")
 raise SystemExit(1 if fails else 0)

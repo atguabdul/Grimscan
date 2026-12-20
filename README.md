@@ -81,6 +81,20 @@ the class, the file and line, the route and its middleware, the code around
 it, a list of `+` / `-` reasons that explain the score, and how to confirm it
 by hand in your own lab.
 
+## Ignoring findings
+
+Create a `.grimscanignore` file in the root of the folder you scan. Add one pattern per line.
+Path globs match both the relative path and the filename. Class names and rule IDs
+are case-insensitive. Blank lines and lines starting with `#` are ignored.
+
+```text
+# Skip legacy routes and test files
+routes/legacy.js
+*.test.js
+class:idor
+rule:idor-id-from-request-reaches-db-query
+```
+
 ## Tests
 
 ```bash
