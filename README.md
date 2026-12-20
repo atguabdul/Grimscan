@@ -92,6 +92,16 @@ ancestor of the base ref and HEAD. Scoring can still read repository context.
 If Git cannot compute that comparison, grimscan retries against the working
 tree. If both comparisons fail, it warns and runs a full scan.
 
+## CI (GitHub Actions)
+
+The [grimscan workflow](.github/workflows/grimscan.yml) runs in diff mode
+against the base branch for pull requests targeting `main`. Manual runs
+scan the full repository.
+
+On private repositories, uploading SARIF to GitHub code scanning requires
+GitHub Advanced Security. If the upload fails, the job continues and you
+can download the report from the workflow run as the `grimscan-report` artifact.
+
 ## Ignoring findings
 
 Create a `.grimscanignore` file in the root of the folder you scan. Add one pattern per line.

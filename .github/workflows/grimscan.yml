@@ -1,0 +1,48 @@
+name: grimscan
+
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install grimscan
+        run: python -m pip install -e .
+
+      - name: Run grimscan
+        shell: bash
+        run: |
+          mkdir -p grimscan-out
+          if [ -n "${{ github.base_ref }}" ]; then
+            grimscan --local . --diff "origin/${{ github.base_ref }}" --out grimscan-out
+          else
+            grimscan --local . --out grimscan-out
+          fi
+
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        with:
+          sarif_file: grimscan-out/report.sarif
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: grimscan-report
+          path: grimscan-out/
