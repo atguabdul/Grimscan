@@ -185,5 +185,14 @@ with tempfile.TemporaryDirectory() as tmp:
     check("ignore rule", scan.finding_ignored("app.js", "x", ["other", "CUSTOM-ID"], ig), True)
     check("keep unmatched", scan.finding_ignored("app.js", "x", ["other"], ig), False)
 
+weak = {"repo": "sample", "file": "app.js", "line": 3, "class": "idor",
+        "confidence": 40, "rules": ["a", "b"], "title": "weak"}
+strong = dict(weak, confidence=80, rules=["b", "c"], title="strong")
+check("dedupe strongest and ordered rules", scan.dedupe([weak, strong]),
+      [dict(strong, rules=["a", "b", "c"])])
+check("dedupe preserves inputs", (weak["rules"], strong["rules"]), (["a", "b"], ["b", "c"]))
+other = dict(strong, line=4)
+check("dedupe different lines", scan.dedupe([weak, other]), [weak, other])
+
 print("PASS" if not fails else f"FAIL ({fails})")
 raise SystemExit(1 if fails else 0)

@@ -835,6 +835,17 @@ def analyse(repo, root, results, files):
 
 # --- step 4: reports ------------------------------------------------------------
 
+def dedupe(findings):
+    best = {}
+    rules = {}
+    for f in findings:
+        key = (f["repo"], f["file"], f["line"], f["class"])
+        if key not in best or f["confidence"] > best[key]["confidence"]:
+            best[key] = f
+        rules.setdefault(key, {}).update(dict.fromkeys(f["rules"]))
+    return [dict(f, rules=list(rules[key])) for key, f in best.items()]
+
+
 def write_reports(findings, summary, outdir, min_conf):
     outdir.mkdir(parents=True, exist_ok=True)
     findings.sort(key=lambda x: (-x["confidence"], x["repo"], x["file"], x["line"]))
@@ -855,6 +866,15 @@ def write_reports(findings, summary, outdir, min_conf):
     md += ["", "### By bug class", "", "| Class | Findings | High | Medium | Low |", "|---|---|---|---|---|"]
     for cls, c in sorted(by_class.items(), key=lambda kv: -kv[1]["n"]):
         md.append(f"| {cls} ({c['title']}) | {c['n']} | {c['HIGH']} | {c['MEDIUM']} | {c['LOW']} |")
+    by_route = {}
+    for f in findings:
+        by_route.setdefault(f["route"] or "(no route)", []).append(f)
+    md += ["", "### By route", "", "| Route | Findings | Top score | Classes |", "|---|---|---|---|"]
+    # Findings are already sorted strongest first within each route.
+    for route, group in sorted(by_route.items(), key=lambda kv: (-kv[1][0]["confidence"], -len(kv[1]))):
+        classes = ", ".join(sorted({f["class"] for f in group}))
+        route = route.replace("|", r"\|")
+        md.append(f"| {route} | {len(group)} | {group[0]['confidence']} | {classes} |")
     md += ["", f"## Leads (confidence >= {min_conf}), strongest first", ""]
     if not shown:
         md.append("_No leads above the threshold._")
@@ -988,6 +1008,7 @@ def main():
             found = analyse(name, root, results, FileCache(root))
             ig = load_ignores(root)
             found = [f for f in found if not finding_ignored(f["file"], f["class"], f["rules"], ig)]
+            found = dedupe(found)
             all_findings += found
             summary.append({"repo": name, "files_scanned": n_scanned, "findings": len(found),
                             "high": sum(f["level"] == "HIGH" for f in found),
