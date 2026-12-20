@@ -1,4 +1,4 @@
-# nodehound
+# grimscan
 
 Sniffs out **possible security bugs** in Node.js / Express code and ranks
 them, so you read the strongest leads first.
@@ -43,7 +43,7 @@ returning anything.
 ## Install
 
 ```bash
-git clone <this repo> && cd nodehound
+git clone <this repo> && cd grimscan
 python3 -m pip install semgrep        # Python 3.9+, git
 ```
 
@@ -190,7 +190,7 @@ scanned project is executed. Repo names are validated before use, and
 
 ## Responsible use
 
-Use nodehound on code you are allowed to test. Confirm every lead against
+Use grimscan on code you are allowed to test. Confirm every lead against
 your **own local copy** of the app, never against someone else's live
 server. If you confirm a real bug in an open-source project, report it
 privately through the project's security policy (`SECURITY.md`) or GitHub's

@@ -23,7 +23,7 @@ for y in (HERE / "rules").glob("*.yaml"):
         expected |= set(re.findall(r"^\s*-\s*id:\s*([\w-]+)", y.read_text(encoding="utf-8"), re.M))
 
 env = dict(os.environ)
-env["SEMGREP_SETTINGS_FILE"] = str(Path(tempfile.gettempdir()) / "nodehound-semgrep-settings.yml")
+env["SEMGREP_SETTINGS_FILE"] = str(Path(tempfile.gettempdir()) / "grimscan-semgrep-settings.yml")
 cmd = ["semgrep", "--test", "--config", "rules/", "tests/rules/", "--metrics=off", "--disable-version-check"]
 
 out = ""

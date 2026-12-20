@@ -1,5 +1,5 @@
 # =============================================================================
-#  Context helpers for nodehound (NOT vulnerability rules)
+#  Context helpers for grimscan (NOT vulnerability rules)
 # =============================================================================
 #  These rules never produce findings in the report. They mark where handlers
 #  and routes are, so scan.py can look at the code AROUND each finding:

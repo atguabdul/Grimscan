@@ -1,13 +1,13 @@
-# nodehound test run 2026-12-18 17:22 UTC, semgrep 1.190.0
+# grimscan test run — 2026-12-20 16:29
 
-## 1. Rule tests: python3 tests/run_rule_tests.py (semgrep --test, checked for skipped files)
+=== rule tests ===
 17/17: ✓ All tests passed
 No tests for fixes found.
 
 rules in tested files: 17, tested by semgrep: 17
 PASS
 
-## 2. Sample app: python3 tests/run_tests.py
+=== sample-app tests ===
 file:line                          class           expected   flagged  score
 client\api.js:1                    missing-auth    SAFE       no       -
 client\api.js:2                    missing-auth    SAFE       no       -
@@ -144,7 +144,7 @@ sqli            1/1      0/2           65 vs 0  ok
 ssrf            1/1      0/1           70 vs 0  ok
 PASS
 
-## 3. Helpers: python3 tests/test_helpers.py
+=== helper tests ===
 ok   repo_name https://github.com/a/b: 'a/b'
 ok   repo_name https://github.com/a/b.git: 'a/b'
 ok   repo_name git@github.com:a/b.git: 'a/b'

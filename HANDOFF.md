@@ -1,4 +1,4 @@
-# HANDOFF: nodehound
+# HANDOFF: grimscan
 
 Notes for whoever picks this up next (you, or a Claude Code session on your
 own computer). Written 2026-12-18, version 0.3.0.
@@ -6,7 +6,7 @@ own computer). Written 2026-12-18, version 0.3.0.
 ## 1. First steps on your computer
 
 ```bash
-unzip nodehound.zip && cd nodehound
+unzip grimscan.zip && cd grimscan
 python3 -m pip install semgrep            # tested with semgrep 1.190.0
 # run the three test suites (section 3) and check they all say PASS
 ```
@@ -16,8 +16,8 @@ The repo does not exist on GitHub yet. Create it **private and empty**
 
 ```bash
 git init -b main
-git add . && git commit -m "nodehound 0.3.0"
-git remote add origin git@github.com:<you>/nodehound.git
+git add . && git commit -m "grimscan 0.3.0"
+git remote add origin git@github.com:<you>/grimscan.git
 git push -u origin main
 ```
 
@@ -138,7 +138,7 @@ Useful facts learned along the way:
 
 ## 6. Name
 
-`nodehound` (covers all of Node.js, not only IDOR; matches the Riffhound
+`grimscan` (covers all of Node.js, not only IDOR; matches the Riffhound
 naming). Alternative if the name is taken: `sinkhound`.
 
 ## 7. Lessons from the first real-world tryout (no project names on purpose)
