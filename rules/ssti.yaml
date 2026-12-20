@@ -1,0 +1,53 @@
+rules:
+
+- id: ssti-user-input-as-template
+  mode: taint
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: >-
+    Request data selects a view or supplies template source.
+  metadata:
+    bug-class: ssti
+    title: User-controlled template or view
+    cwe: "CWE-1336: Server-Side Template Injection"
+    base-confidence: 60
+    teaching-note: >-
+      Choose views from a fixed allowlist and pass user values as data to a trusted template.
+  pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
+  # Generic receivers include Handlebars, pug, ejs, nunjucks and response objects.
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - pattern: $E.compile($T, ...)
+            - pattern: $E.render($T, ...)
+            - pattern: $E.renderString($T, ...)
+        - focus-metavariable: $T

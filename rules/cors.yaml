@@ -1,0 +1,52 @@
+rules:
+
+- id: cors-reflect-origin-with-credentials
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: >-
+    Check the request origin against an allowlist before reflecting it.
+  metadata:
+    bug-class: cors
+    title: Reflected CORS origin
+    cwe: "CWE-942: Permissive Cross-domain Policy"
+    base-confidence: 55
+    teaching-note: >-
+      Reflecting arbitrary origins can expose responses when credentialed requests are enabled.
+  pattern-either:
+    - pattern: |
+        cors({ ..., origin: true, ..., credentials: true, ... })
+    - pattern: |
+        cors({ ..., credentials: true, ..., origin: true, ... })
+    - pattern: $RES.header("Access-Control-Allow-Origin", $REQ.headers.origin)
+    - pattern: $RES.setHeader("Access-Control-Allow-Origin", $REQ.headers.origin)
+
+- id: cors-wildcard-with-credentials
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: >-
+    A wildcard origin is incompatible with credentialed CORS requests.
+  metadata:
+    bug-class: cors
+    title: Wildcard CORS origin with credentials
+    cwe: "CWE-942: Permissive Cross-domain Policy"
+    base-confidence: 45
+    teaching-note: >-
+      Browsers block credentialed responses with a wildcard origin. Return an allowed origin or disable credentials.
+  pattern-either:
+    - pattern: |
+        cors({ ..., origin: "*", ..., credentials: true, ... })
+    - pattern: |
+        cors({ ..., credentials: true, ..., origin: "*", ... })
+    - patterns:
+        - pattern: $RES.$SET("Access-Control-Allow-Origin", "*")
+        - pattern-either:
+            - pattern-inside: |
+                $RES.$SET("Access-Control-Allow-Origin", "*");
+                ...
+                $RES.$CRED("Access-Control-Allow-Credentials", "true");
+            - pattern-inside: |
+                $RES.$CRED("Access-Control-Allow-Credentials", "true");
+                ...
+                $RES.$SET("Access-Control-Allow-Origin", "*");
+        - metavariable-regex: {metavariable: $SET, regex: ^(header|setHeader|set)$}
+        - metavariable-regex: {metavariable: $CRED, regex: ^(header|setHeader|set)$}

@@ -1,0 +1,64 @@
+rules:
+
+- id: unsafe-deserialization
+  mode: taint
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: >-
+    Request data reaches a deserializer or JavaScript execution API.
+  metadata:
+    bug-class: deserialization
+    title: Unsafe deserialization
+    cwe: "CWE-502: Deserialization of Untrusted Data"
+    base-confidence: 60
+    teaching-note: >-
+      JSON.parse reads data safely without executing code. node-serialize.unserialize
+      and legacy yaml.load can execute code. Use a data-only parser and validate its output.
+  pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
+  pattern-sanitizers:
+    - pattern: JSON.parse(...)
+    - pattern: yaml.safeLoad(...)
+    - pattern: jsYaml.safeLoad(...)
+    - pattern: jsyaml.safeLoad(...)
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - pattern: $S.unserialize($DATA, ...)
+            - pattern: vm.runInNewContext($DATA, ...)
+            - pattern: vm.runInContext($DATA, ...)
+            - pattern: cryo.parse($DATA, ...)
+            - pattern: funcster.deepDeserialize($DATA, ...)
+        - focus-metavariable: $DATA
+    - patterns:
+        - pattern: $Y.load($DATA, ...)
+        - metavariable-regex: {metavariable: $Y, regex: ^(yaml|jsYaml|jsyaml)$}
+        - focus-metavariable: $DATA

@@ -130,6 +130,11 @@ CHECK_BY_HAND = {
     "prototype-pollution": "send {\"__proto__\":{\"polluted\":\"yes\"}} or a path like __proto__.polluted, then check in a later request whether new objects have polluted=yes. If they do, it is prototype pollution.",
     "jwt": "change the token payload (e.g. another user id) and send it with a broken signature, with alg none, or signed with the found secret. Being accepted means the token check is weak.",
     "mass-assignment": "add an extra field to the JSON body, e.g. \"role\":\"admin\" or \"isAdmin\":true, then read the record back. The field sticking means mass assignment.",
+    "xss": "reflect <script>alert(1)</script> or an onerror handler in this value and open the response in a browser. The script running means XSS.",
+    "ssti": "send the engine marker ({{7*7}} / ${7*7} / <%= 7*7 %>). Seeing 49 or a template error means server-side template injection.",
+    "deserialization": "send a crafted serialized payload (node-serialize IIFE, or a YAML !!js/function tag). Code running on parse means unsafe deserialization.",
+    "cors": "send Origin: https://evil.example with credentials. If the response reflects that origin with Access-Control-Allow-Credentials: true, cross-site credentialed reads are possible.",
+    "secrets": "confirm the string is a live credential; if so rotate it immediately and move it to an environment variable or a secrets manager.",
 }
 
 # Signals for non-IDOR classes, judged on the code line and the handler.

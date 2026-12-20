@@ -1,0 +1,61 @@
+rules:
+
+- id: xss-request-reflected-in-response
+  mode: taint
+  languages: [javascript, typescript]
+  severity: WARNING
+  message: >-
+    Request data reaches a response that may be interpreted as HTML.
+  metadata:
+    bug-class: xss
+    title: Reflected cross-site scripting
+    cwe: "CWE-79"
+    base-confidence: 50
+    teaching-note: >-
+      Escape untrusted text for its HTML context. Use res.json for JSON responses.
+  pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
+  pattern-sanitizers:
+    - pattern-either:
+        - pattern: escape(...)
+        - pattern: escapeHtml(...)
+        - pattern: $X.escape(...)
+        - pattern: encodeURIComponent(...)
+        - pattern: he.encode(...)
+        - pattern: $D.sanitize(...)
+        - pattern: validator.escape(...)
+  pattern-sinks:
+    - patterns:
+        - pattern-either:
+            - pattern: $RES.send($DATA, ...)
+            - pattern: $RES.write($DATA, ...)
+            - pattern: $RES.end($DATA, ...)
+        - focus-metavariable: $DATA
