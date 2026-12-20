@@ -25,6 +25,13 @@ It does not find vulnerabilities by itself. It turns "read 900 files" into
 GitHub repos ──clone──> Semgrep rules ──> ranker (scan.py) ──> report.md / report.json
 ```
 
+## Frameworks
+
+grimscan supports Express and Fastify through shared request fields such as
+`request.params`, `request.body`, `request.query`, and `request.user`.
+The missing-auth check currently skips standalone Fastify apps.
+Koa and NestJS support is planned.
+
 ## Example: what is IDOR (30 seconds)
 
 ```js

@@ -76,6 +76,7 @@ AUTH_SKIP = re.compile(
 )
 CLIENT_PATH = re.compile(r"(^|/)(frontend|client|web/src|public|static|www|dist|build)/", re.I)
 EXPRESS_IMPORT = re.compile(r"""\b(?:require\s*\(\s*|from\s*|import\s*)['"]express['"]""")
+FASTIFY_IMPORT = re.compile(r"""\b(?:require\s*\(\s*|from\s*|import\s*)['"]fastify['"]|\bFastify\s*\(|\bfastify\s*\.\s*(?:listen|register|route|get|post|put|patch|delete)\s*\(""", re.I)
 AUTHN_CALL = re.compile(
     r"\b(?:passport\s*\.\s*authenticate|jwt\s*\.\s*verify|(?:req|request)\s*\.\s*isAuthenticated)\s*\("
 )
@@ -640,7 +641,7 @@ def score_generic(f, handler, route, files):
 def server_file(filename, source, mounted):
     if AUTH_SKIP.search(filename):
         return False
-    if EXPRESS_IMPORT.search(source):
+    if EXPRESS_IMPORT.search(source) or FASTIFY_IMPORT.search(source):
         return True
     return not CLIENT_PATH.search(filename) and (mounted or bool(re.search(r"\b(?:Router|express)\s*\(", source)))
 
