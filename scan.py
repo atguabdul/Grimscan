@@ -869,6 +869,35 @@ def write_reports(findings, summary, outdir, min_conf):
                f"**Check by hand (in your own lab):** {CHECK_BY_HAND.get(f['class'], 'reproduce it locally before you report anything.')}", ""]
     (outdir / "report.md").write_text("\n".join(md), encoding="utf-8")
 
+    driver = {
+        "name": "grimscan",
+        "version": VERSION,
+        "informationUri": "https://github.com/atguabdul/grimscan",
+        "rules": [
+            {"id": cls, "name": cls, "shortDescription": {"text": c["title"]}}
+            for cls, c in by_class.items()
+        ],
+    }
+    levels = {"HIGH": "error", "MEDIUM": "warning", "LOW": "note"}
+    results = []
+    for f in findings:
+        results.append({
+            "ruleId": f["class"],
+            "level": levels[f["level"]],
+            "message": {"text": f"{f['title']} (confidence {f['confidence']}). " + "; ".join(f["reasons"])},
+            "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": f["file"].replace("\\", "/")},
+                "region": {"startLine": max(1, f["line"] or 1)},
+            }}],
+            "properties": {key: f[key] for key in ("confidence", "repo", "route", "class")},
+        })
+    sarif = {
+        "version": "2.1.0",
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "runs": [{"tool": {"driver": driver}, "results": results}],
+    }
+    (outdir / "report.sarif").write_text(json.dumps(sarif, indent=2), encoding="utf-8")
+
 
 def main():
     ap = argparse.ArgumentParser(prog="grimscan",
