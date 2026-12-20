@@ -45,3 +45,18 @@ router.get('/go', (req, res) => {
   // ok: open-redirect-request-controls-location
   res.redirect('/dashboard');
 });
+
+async function koaHandler(ctx) {
+  // ruleid: path-traversal-request-in-file-path
+  fs.readFile('uploads/' + ctx.params.file, () => {});
+  // ok: path-traversal-request-in-file-path
+  fs.readFile('uploads/' + ctx.body.file, () => {});
+  // ruleid: ssrf-request-controls-fetched-url
+  await fetch(ctx.request.body.url);
+  // ok: ssrf-request-controls-fetched-url
+  await fetch(ctx.body.url);
+  // ruleid: open-redirect-request-controls-location
+  ctx.redirect(ctx.query.next);
+  // ok: open-redirect-request-controls-location
+  ctx.redirect(ctx.body.next);
+}

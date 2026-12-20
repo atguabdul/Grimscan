@@ -91,3 +91,16 @@ function mapped(request) {
   // ok: prototype-pollution-computed-key-assignment
   target[k1][k2] = v;
 }
+
+async function koaHandler(ctx, target) {
+  // ruleid: prototype-pollution-computed-key-assignment
+  target[ctx.params.first][ctx.request.body.second] = 1;
+  // ok: prototype-pollution-computed-key-assignment
+  target[ctx.body.first][ctx.body.second] = 1;
+  const { first, second } = ctx.query;
+  // ruleid: prototype-pollution-computed-key-assignment
+  target[first][second] = 1;
+  const { a, b } = ctx.body;
+  // ok: prototype-pollution-computed-key-assignment
+  target[a][b] = 1;
+}

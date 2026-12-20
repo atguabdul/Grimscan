@@ -32,13 +32,20 @@ rules:
       ..%2f, and absolute paths like /etc/passwd. For write/delete sinks,
       only test in your lab.
   pattern-sources:
-    - patterns:
-        - pattern-either:
-            - pattern: $REQ.params
-            - pattern: $REQ.query
-            - pattern: $REQ.body
-            - pattern: $REQ.headers
-        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+                - pattern: $REQ.headers
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
   pattern-sanitizers:
     - pattern-either:
         - pattern: path.basename(...)
@@ -91,12 +98,19 @@ rules:
       request. Then try http://127.0.0.1:<port>/, http://localhost/ and cloud
       metadata http://169.254.169.254/. Redirects and DNS tricks can bypass filters.
   pattern-sources:
-    - patterns:
-        - pattern-either:
-            - pattern: $REQ.params
-            - pattern: $REQ.query
-            - pattern: $REQ.body
-        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
   pattern-sanitizers:
     # numbers cannot change the host
     - pattern-either:
@@ -149,12 +163,19 @@ rules:
       https:example.org, /%2f%2fexample.org. Alone it is often low severity;
       it matters most in login / OAuth flows (token theft).
   pattern-sources:
-    - patterns:
-        - pattern-either:
-            - pattern: $REQ.query
-            - pattern: $REQ.body
-            - pattern: $REQ.params
-        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+                - pattern: $REQ.params
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
   pattern-sanitizers:
     # A fixed literal in front pins the destination:
     #   '/app/' + x   or   'https://me.example/' + x

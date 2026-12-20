@@ -48,6 +48,7 @@ EXCLUDES = [
 IDENTITY = re.compile(
     r"\b(?:req|request)\s*\??\.\s*(?:user|session|auth|userId|currentUser|account)\b"
     r"|\bres\s*\??\.\s*locals\s*\??\.\s*(?:user|userId|account)\b"
+    r"|\bctx\s*\??\.\s*state\s*\??\.\s*(?:user|userId|currentUser|account)\b"
 )
 OWNER = rf"(?:{IDENTITY.pattern})"
 OWNERSHIP_COMPARE = re.compile(
@@ -439,6 +440,11 @@ def auth_body_fields(text):
 
 def request_sources(text, sink):
     """Resolve simple local bindings used in this sink, including destructuring."""
+    # Koa uses ctx.* for request input; normalize to the req.* forms handled below.
+    _n = lambda t: (t.replace("ctx.request.body", "req.body")
+                     .replace("ctx.params", "req.params")
+                     .replace("ctx.query", "req.query"))
+    text, sink = _n(text), _n(sink)
     source = r"\b(?:req|request)\.(body|query|params)\b(?:\.(\w+))?"
     found = set(re.findall(source, sink))
     bindings = {}
@@ -638,10 +644,13 @@ def score_generic(f, handler, route, files):
     return max(1, min(99, conf)), reasons
 
 
+KOA_IMPORT = re.compile(r"""\b(?:require\s*\(\s*|from\s*|import\s*)['"](?:koa|koa-router|@koa/router)['"]|\bnew\s+Koa\s*\(""", re.I)
+
+
 def server_file(filename, source, mounted):
     if AUTH_SKIP.search(filename):
         return False
-    if EXPRESS_IMPORT.search(source) or FASTIFY_IMPORT.search(source):
+    if EXPRESS_IMPORT.search(source) or FASTIFY_IMPORT.search(source) or KOA_IMPORT.search(source):
         return True
     return not CLIENT_PATH.search(filename) and (mounted or bool(re.search(r"\b(?:Router|express)\s*\(", source)))
 

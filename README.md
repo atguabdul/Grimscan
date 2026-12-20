@@ -29,6 +29,8 @@ GitHub repos ──clone──> Semgrep rules ──> ranker (scan.py) ──> r
 
 grimscan supports Express and Fastify through shared request fields such as
 `request.params`, `request.body`, `request.query`, and `request.user`.
+Koa request sources include `ctx.params`, `ctx.query`, and `ctx.request.body`
+with either `ctx` or `context` as the handler parameter.
 The missing-auth check currently skips standalone Fastify apps.
 Koa and NestJS support is planned.
 

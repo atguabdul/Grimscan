@@ -61,15 +61,22 @@ rules:
     # Everything the client sends. Tainting the whole object means that
     # req.params.id, const { id } = req.params, and req.body.orderId are all
     # tracked automatically.
-    - patterns:
-        - pattern-either:
-            - pattern: $REQ.params
-            - pattern: $REQ.query
-            - pattern: $REQ.body
-        # only objects really called req / request (avoids this.params etc.)
-        - metavariable-regex:
-            metavariable: $REQ
-            regex: ^(req|request)$
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+            # only objects really called req / request (avoids this.params etc.)
+            - metavariable-regex:
+                metavariable: $REQ
+                regex: ^(req|request)$
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
 
   pattern-sinks:
     - patterns:

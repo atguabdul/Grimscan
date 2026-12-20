@@ -77,3 +77,10 @@ router.get('/n', protect, async (req, res) => {
   // ok: idor-id-from-request-reaches-db-query, idor-owner-id-from-client
   res.json(await Order.find({ owner: req.user.id, status }));
 });
+
+async function koaHandler(context) {
+  // ruleid: idor-id-from-request-reaches-db-query
+  await Order.findById(context.params.id);
+  // ok: idor-id-from-request-reaches-db-query
+  await Order.findById(context.body.id);
+}

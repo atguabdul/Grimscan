@@ -87,7 +87,7 @@ rules:
               - pattern: $TARGET[$FIRST][$SECOND] = $VALUE
               - metavariable-regex:
                   metavariable: $FIRST
-                  regex: '^(req|request)\.(body|query|params)(\.|\[)'
+                  regex: '^(?:(?:req|request)\.(?:body|query|params)|(?:ctx|context)\.(?:params|query|request\.body))(\.|\[)'
           - patterns:
               - pattern-either:
                   - pattern-inside: |
@@ -98,13 +98,13 @@ rules:
                       ...
               - metavariable-regex:
                   metavariable: $SRCFIRST
-                  regex: '^(req|request)\.(body|query|params)$'
+                  regex: '^(?:(?:req|request)\.(?:body|query|params)|(?:ctx|context)\.(?:params|query|request\.body))$'
       - pattern-either:
           - patterns:
               - pattern: $TARGET[$FIRST][$SECOND] = $VALUE
               - metavariable-regex:
                   metavariable: $SECOND
-                  regex: '^(req|request)\.(body|query|params)(\.|\[)'
+                  regex: '^(?:(?:req|request)\.(?:body|query|params)|(?:ctx|context)\.(?:params|query|request\.body))(\.|\[)'
           - patterns:
               - pattern-either:
                   - pattern-inside: |
@@ -115,7 +115,7 @@ rules:
                       ...
               - metavariable-regex:
                   metavariable: $SRCSECOND
-                  regex: '^(req|request)\.(body|query|params)$'
+                  regex: '^(?:(?:req|request)\.(?:body|query|params)|(?:ctx|context)\.(?:params|query|request\.body))$'
       - pattern-not-inside: |
           const $TARGET = Object.create(null);
           ...

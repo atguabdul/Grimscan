@@ -36,14 +36,21 @@ rules:
       inside the SQL text, try a single quote ' in that parameter and watch for
       a database error, then a boolean test like ' OR '1'='1.
   pattern-sources:
-    - patterns:
-        - pattern-either:
-            - pattern: $REQ.params
-            - pattern: $REQ.query
-            - pattern: $REQ.body
-            - pattern: $REQ.headers
-            - pattern: $REQ.cookies
-        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+                - pattern: $REQ.headers
+                - pattern: $REQ.cookies
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
   pattern-sanitizers:
     - pattern-either:
         - pattern: parseInt(...)
@@ -108,11 +115,18 @@ rules:
       or in a query string field[$ne]=x. If the response changes (login works,
       more records come back), the operator was executed.
   pattern-sources:
-    - patterns:
-        - pattern-either:
-            - pattern: $REQ.query
-            - pattern: $REQ.body
-        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
   pattern-sanitizers:
     - pattern-either:
         - pattern: String(...)
@@ -176,13 +190,20 @@ rules:
       cannot see output, try a time delay (;sleep 5) or an outbound ping to
       your own lab server.
   pattern-sources:
-    - patterns:
-        - pattern-either:
-            - pattern: $REQ.params
-            - pattern: $REQ.query
-            - pattern: $REQ.body
-            - pattern: $REQ.headers
-        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+                - pattern: $REQ.headers
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
   pattern-sanitizers:
     - pattern-either:
         - pattern: parseInt(...)
@@ -232,12 +253,19 @@ rules:
       For templates try the engine's syntax: <%= 7*7 %> (EJS), #{7*7} (Pug),
       {{7*7}} (Handlebars/Nunjucks). 49 in the response means it ran.
   pattern-sources:
-    - patterns:
-        - pattern-either:
-            - pattern: $REQ.params
-            - pattern: $REQ.query
-            - pattern: $REQ.body
-        - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+    - pattern-either:
+        - patterns:
+            - pattern-either:
+                - pattern: $REQ.params
+                - pattern: $REQ.query
+                - pattern: $REQ.body
+            - metavariable-regex: {metavariable: $REQ, regex: ^(req|request)$}
+        - patterns:
+            - pattern-either:
+                - pattern: $CTX.params
+                - pattern: $CTX.query
+                - pattern: $CTX.request.body
+            - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}
   pattern-sanitizers:
     - pattern-either:
         - pattern: parseInt(...)

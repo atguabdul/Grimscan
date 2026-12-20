@@ -72,3 +72,19 @@ rules:
     - metavariable-regex:
         metavariable: $R
         regex: ^(app|router|\w*[Rr]outer)$
+
+- id: koa-context-handler
+  languages: [javascript, typescript]
+  severity: INFO
+  message: context - Koa handler
+  metadata:
+    context-only: true
+  patterns:
+    - pattern-either:
+        - pattern: |
+            ($CTX, ...) => { ... }
+        - pattern: |
+            function ($CTX, ...) { ... }
+        - pattern: |
+            function $F($CTX, ...) { ... }
+    - metavariable-regex: {metavariable: $CTX, regex: ^(ctx|context)$}

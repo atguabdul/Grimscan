@@ -199,5 +199,8 @@ check("dedupe preserves inputs", (weak["rules"], strong["rules"]), (["a", "b"], 
 other = dict(strong, line=4)
 check("dedupe different lines", scan.dedupe([weak, other]), [weak, other])
 
+check("koa request source", ("params", "id") in scan.request_sources("", "foo(ctx.params.id)"), True)
+check("express request source unchanged", ("params", "id") in scan.request_sources("", "foo(req.params.id)"), True)
+
 print("PASS" if not fails else f"FAIL ({fails})")
 raise SystemExit(1 if fails else 0)

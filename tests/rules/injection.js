@@ -89,3 +89,22 @@ router.post('/lists', async (req, res) => {
   // ruleid: sqli-query-built-from-request
   await db.query(`UPDATE t SET ${assignments} WHERE id = ${req.query.id}`);
 });
+
+async function koaHandler(ctx) {
+  // ruleid: sqli-query-built-from-request
+  await db.query('SELECT * FROM orders WHERE id = ' + ctx.params.id);
+  // ok: sqli-query-built-from-request
+  await db.query('SELECT * FROM orders WHERE id = ' + ctx.body.id);
+  // ruleid: nosqli-request-value-in-mongo-filter
+  await User.findOne({ email: ctx.request.body.email });
+  // ok: nosqli-request-value-in-mongo-filter
+  await User.findOne({ email: ctx.body.email });
+  // ruleid: cmdi-request-in-shell-command
+  exec('ping ' + ctx.query.host);
+  // ok: cmdi-request-in-shell-command
+  exec('ping ' + ctx.body.host);
+  // ruleid: code-injection-eval-or-template
+  eval(ctx.request.body.expr);
+  // ok: code-injection-eval-or-template
+  eval(ctx.body.expr);
+}
