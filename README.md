@@ -81,6 +81,17 @@ the class, the file and line, the route and its middleware, the code around
 it, a list of `+` / `-` reasons that explain the score, and how to confirm it
 by hand in your own lab.
 
+## PR / diff mode
+
+```sh
+grimscan --local . --diff origin/main
+```
+
+Semgrep scans only JavaScript and TypeScript files changed since the common
+ancestor of the base ref and HEAD. Scoring can still read repository context.
+If Git cannot compute that comparison, grimscan retries against the working
+tree. If both comparisons fail, it warns and runs a full scan.
+
 ## Ignoring findings
 
 Create a `.grimscanignore` file in the root of the folder you scan. Add one pattern per line.

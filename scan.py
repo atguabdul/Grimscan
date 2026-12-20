@@ -203,13 +203,38 @@ def clone(spec, workdir, timeout):
 
 # --- step 2: run semgrep -------------------------------------------------------
 
-def run_semgrep(target, timeout):
+def filter_code_files(paths):
+    extensions = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+    return [p for p in dict.fromkeys(paths) if Path(p).suffix.lower() in extensions]
+
+
+def changed_files(root, base):
+    if not base or base.startswith("-"):
+        return None
+    try:
+        root = Path(root).resolve()
+        cmd = ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=ACMR", "-z", "--relative"]
+        for ref in (f"{base}...HEAD", base):
+            result = subprocess.run(cmd + [ref, "--"], capture_output=True)
+            if result.returncode == 0:
+                paths = []
+                for name in result.stdout.split(b"\0"):
+                    path = root / name.decode("utf-8")
+                    if path.is_file() and root in path.resolve().parents:
+                        paths.append(str(path))
+                return filter_code_files(paths)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def run_semgrep(target, timeout, paths=None):
     cmd = ["semgrep", "scan", "--config", str(RULES), "--json", "--quiet",
            "--metrics=off", "--disable-version-check", "--timeout", "30",
            "--max-target-bytes", "1500000", "--jobs", str(os.cpu_count() or 2)]
     for e in EXCLUDES:
         cmd += ["--exclude", e]
-    cmd.append(str(target))
+    cmd.extend(paths or [str(target)])
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -955,6 +980,7 @@ def main():
     ap.add_argument("repos_args", nargs="*", metavar="REPO", help="GitHub URL or owner/repo")
     ap.add_argument("--repos", help="text file with one GitHub repo per line (# for comments)")
     ap.add_argument("--local", action="append", default=[], help="scan a local folder instead (repeatable)")
+    ap.add_argument("--diff", metavar="BASE_REF", default=None, help="scan only files changed vs this git ref (e.g. origin/main); context from the whole repo is still used for scoring")
     ap.add_argument("--workdir", default=str(HERE / ".work"), help="where clones go (default: ./.work)")
     ap.add_argument("--out", default=str(HERE / "out"), help="report folder (default: ./out)")
     ap.add_argument("--min-confidence", type=int, default=0, help="hide leads below this score in report.md")
@@ -999,7 +1025,18 @@ def main():
         for name, root in targets:
             log(f"scanning {name}")
             try:
-                results, errors, n_scanned = run_semgrep(root, a.scan_timeout)
+                if a.diff is not None:
+                    sel = changed_files(root, a.diff)
+                    if sel is None:
+                        log(f"warning: diff against {a.diff} failed for {name}, running a full scan")
+                    elif not sel:
+                        log(f"no changed code files found for {name}")
+                        summary.append({"repo": name, "files_scanned": 0, "findings": 0,
+                                        "high": 0, "medium": 0, "low": 0, "parse_errors": 0, "by_class": {}})
+                        continue
+                    results, errors, n_scanned = run_semgrep(root, a.scan_timeout, paths=sel)
+                else:
+                    results, errors, n_scanned = run_semgrep(root, a.scan_timeout)
             except Exception as e:
                 log(f"semgrep error on {name}: {e}")
                 summary.append({"repo": name, "error": str(e)[:200], "files_scanned": 0, "findings": 0,

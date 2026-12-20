@@ -30,6 +30,11 @@ for bad in ["../etc", "a/..", "-x/y", "https://example.com/a/b", "a/b c", "a"]:
     except ValueError:
         check(f"repo_name refuses {bad}", "refused", "refused")
 
+code = ["a.js", "b.jsx", "src/c.ts", "d.tsx", "e.mjs", "f.cjs"]
+check("code extensions", scan.filter_code_files(code + ["README", "x.js.map", "a.py"]), code)
+check("mixed case extensions", scan.filter_code_files(["a.JS", "b.TsX"]), ["a.JS", "b.TsX"])
+check("unique paths in order", scan.filter_code_files(["z.js", "a.ts", "z.js"]), ["z.js", "a.ts"])
+
 # middleware: keep names, drop inline functions
 check("mw_names", scan.mw_names(["protect", "(req, res, next) => next()", "requireRole('admin')",
                                  "function (req, res, next) { next() }", "security.isAuthorized()"]),
