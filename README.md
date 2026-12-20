@@ -42,10 +42,15 @@ returning anything.
 
 ## Install
 
+With Python 3.9+ and Git installed, run:
+
 ```bash
 git clone <this repo> && cd grimscan
-python3 -m pip install semgrep        # Python 3.9+, git
+pip install -e .      # from the repo root
+grimscan --help
 ```
+
+You can also run `python3 scan.py` directly as shown below.
 
 Linux and macOS work directly. On Windows, run it inside WSL (Semgrep does
 not run natively on Windows).

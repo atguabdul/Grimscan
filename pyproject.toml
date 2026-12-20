@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grimscan"
+version = "0.3.0"
+description = "Find and rank possible security bugs in Node.js / Express code (Semgrep-based SAST)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = ["semgrep>=1.190"]
+
+[project.scripts]
+grimscan = "scan:main"
+
+[tool.setuptools]
+py-modules = ["scan"]

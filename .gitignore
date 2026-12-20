@@ -5,3 +5,6 @@ __pycache__/
 .DS_Store
 logs/
 TASKS.md
+*.egg-info/
+build/
+dist/
