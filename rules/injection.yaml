@@ -36,6 +36,22 @@ rules:
       inside the SQL text, try a single quote ' in that parameter and watch for
       a database error, then a boolean test like ' OR '1'='1.
   pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
     - pattern-either:
         - patterns:
             - pattern-either:
@@ -115,6 +131,22 @@ rules:
       or in a query string field[$ne]=x. If the response changes (login works,
       more records come back), the operator was executed.
   pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
     - pattern-either:
         - patterns:
             - pattern-either:
@@ -190,6 +222,22 @@ rules:
       cannot see output, try a time delay (;sleep 5) or an outbound ping to
       your own lab server.
   pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
     - pattern-either:
         - patterns:
             - pattern-either:
@@ -253,6 +301,22 @@ rules:
       For templates try the engine's syntax: <%= 7*7 %> (EJS), #{7*7} (Pug),
       {{7*7}} (Handlebars/Nunjucks). 49 in the response means it ran.
   pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
     - pattern-either:
         - patterns:
             - pattern-either:

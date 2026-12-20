@@ -32,7 +32,11 @@ grimscan supports Express and Fastify through shared request fields such as
 Koa request sources include `ctx.params`, `ctx.query`, and `ctx.request.body`
 with either `ctx` or `context` as the handler parameter.
 The missing-auth check currently skips standalone Fastify apps.
-Koa and NestJS support is planned.
+
+NestJS controllers can supply request inputs via `@Param`, `@Body`, `@Query`,
+and `@Headers`. The injection, path traversal, SSRF, open redirect, and
+ID-from-request IDOR rules recognize these inputs. The missing-auth check
+does not yet model NestJS guards.
 
 ## Example: what is IDOR (30 seconds)
 

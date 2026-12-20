@@ -58,6 +58,22 @@ rules:
       does any line of code stop me? If the answer is "no", it is IDOR.
 
   pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
     # Everything the client sends. Tainting the whole object means that
     # req.params.id, const { id } = req.params, and req.body.orderId are all
     # tracked automatically.

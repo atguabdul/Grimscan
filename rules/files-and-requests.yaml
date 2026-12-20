@@ -32,6 +32,22 @@ rules:
       ..%2f, and absolute paths like /etc/passwd. For write/delete sinks,
       only test in your lab.
   pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
     - pattern-either:
         - patterns:
             - pattern-either:
@@ -98,6 +114,22 @@ rules:
       request. Then try http://127.0.0.1:<port>/, http://localhost/ and cloud
       metadata http://169.254.169.254/. Redirects and DNS tricks can bypass filters.
   pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
     - pattern-either:
         - patterns:
             - pattern-either:
@@ -163,6 +195,22 @@ rules:
       https:example.org, /%2f%2fexample.org. Alone it is often low severity;
       it matters most in login / OAuth flows (token theft).
   pattern-sources:
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Param(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Body(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Query(...) $X, ...) { ... }
+        - pattern: $X
+    - patterns:
+        - pattern-inside: |
+            $M(..., @Headers(...) $X, ...) { ... }
+        - pattern: $X
     - pattern-either:
         - patterns:
             - pattern-either:
