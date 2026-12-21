@@ -492,6 +492,20 @@ def checked_path(text, sink):
     return any(re.search(rf"(?<![\w.]){re.escape(v)}\b", sink) for v in checked)
 
 
+def package_of(path, root):
+    """The workspace package a file belongs to: nearest ancestor dir with a package.json, relative to root (\"(root)\" if none)."""
+    root = Path(root).resolve()
+    p = Path(path).resolve().parent
+    while True:
+        if (p / "package.json").is_file():
+            rel = os.path.relpath(p, root).replace("\\", "/")
+            return "(root)" if rel == "." else rel
+        if p == root or root not in p.parents:
+            break
+        p = p.parent
+    return "(root)"
+
+
 def express5(path, files):
     """Stop at the nearest package, even when it does not declare Express."""
     for directory in Path(path).resolve().parents:
@@ -858,6 +872,7 @@ def analyse(repo, root, results, files):
             "class": f["class"],
             "title": f["title"],
             "file": os.path.relpath(f["path"], root),
+            "package": package_of(f["path"], root),
             "line": f["line"],
             "rules": f["rules"],
             "confidence": conf,
@@ -915,6 +930,14 @@ def write_reports(findings, summary, outdir, min_conf):
         classes = ", ".join(sorted({f["class"] for f in group}))
         route = route.replace("|", r"\|")
         md.append(f"| {route} | {len(group)} | {group[0]['confidence']} | {classes} |")
+    by_package = {}
+    for f in findings:
+        by_package.setdefault(f.get("package", "(root)"), []).append(f)
+    if len(by_package) > 1:
+        md += ["", "### By package", "", "| Package | Findings | Top score | Classes |", "|---|---|---|---|"]
+        for pkg, group in sorted(by_package.items(), key=lambda kv: (-kv[1][0]["confidence"], -len(kv[1]))):
+            classes = ", ".join(sorted({f["class"] for f in group}))
+            md.append(f"| {pkg.replace(chr(124), chr(92)+chr(124))} | {len(group)} | {group[0]['confidence']} | {classes} |")
     md += ["", f"## Leads (confidence >= {min_conf}), strongest first", ""]
     if not shown:
         md.append("_No leads above the threshold._")
@@ -950,7 +973,7 @@ def write_reports(findings, summary, outdir, min_conf):
                 "artifactLocation": {"uri": f["file"].replace("\\", "/")},
                 "region": {"startLine": max(1, f["line"] or 1)},
             }}],
-            "properties": {key: f[key] for key in ("confidence", "repo", "route", "class")},
+            "properties": {key: f[key] for key in ("confidence", "repo", "route", "class", "package")},
         })
     sarif = {
         "version": "2.1.0",
