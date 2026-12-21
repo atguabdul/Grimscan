@@ -297,3 +297,18 @@ middleware والكود حولها، وقائمة أسباب: `+` ترفع ال�
 **الاستخدام المسؤول:** جرّب على نسخة محلية عندك فقط، مو على سيرفر أحد. وأي
 ثغرة حقيقية تلقاها تبلغ عنها بشكل خاص عبر سياسة الأمان في المشروع، وتعطيهم
 وقت يصلحونها قبل أي نشر.
+
+## Calibration and drift
+
+Measure precision/recall against the labelled sample app:
+
+```bash
+python3 tests/calibrate.py
+```
+
+Track finding drift across a folder of real repos (the baseline stays out of the repo):
+
+```bash
+python3 tests/calibrate.py /path/to/corpus --update   # write baseline
+python3 tests/calibrate.py /path/to/corpus            # compare, non-zero exit on drift
+```
