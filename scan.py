@@ -636,6 +636,12 @@ def score_generic(f, handler, route, files):
     if cls == "sqli" and validated_columns(htext):
         conf -= 20
         reasons.append(("-", "the handler builds column names from a validated or filtered object"))
+    if cls == "sqli" and (
+            re.search(r"(?i)order\s+by[^;]{0,60}\$\{?\s*(?:\w*sort\w*|\w*order\w*|\w*column\w*|field|direction)\b", sink)
+            or re.search(r"(?i)\b(?:toPaginationOptions|paginationOptions|buildSort|parseSort|sanitizeSort|getSortField)\b", htext)
+            or re.search(r"(?i)(?:allowed|allow_?list|whitelist)\w*\.(?:includes|has|indexOf)\s*\(", htext)):
+        conf -= 25
+        reasons.append(("-", "the interpolated part is a column/sort position, usually validated against an allow-list: confirm that list before trusting it"))
     if cls == "nosqli" and {k for k, _ in request_sources(htext, sink)} == {"query"} and express5(f["path"], files):
         conf -= 20
         reasons.append(("-", "Express 5 parses query strings as plain strings, so ?x[$ne]= does not make an object (JSON bodies still can)"))

@@ -52,6 +52,15 @@ rules:
         - pattern: he.encode(...)
         - pattern: $D.sanitize(...)
         - pattern: validator.escape(...)
+        - pattern: axios.get(...)
+        - pattern: axios.post(...)
+        - pattern: axios(...)
+        - pattern: fetch(...)
+        - pattern: got(...)
+        - pattern: got.get(...)
+        - pattern: $H.request(...)
+        - pattern: superagent.get(...)
+        - pattern: needle.get(...)
   pattern-sinks:
     - patterns:
         - pattern-either:
