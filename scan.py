@@ -83,7 +83,7 @@ AUTHN_CALL = re.compile(
 )
 PUBLIC_ROUTE = re.compile(
     r"(?i)login|logout|signin|signup|register|forgot|reset|verify|confirm|callback|oauth|"
-    r"webhook|health|ping|invite/accept|unsubscribe|resend|(?:^|/)auth(?:/|$)|"
+    r"webhook|health|\bping\b|invite/accept|unsubscribe|resend|(?:^|/)auth(?:/|$)|"
     r"\b(?:token|refresh|status|contact|subscribe)\b"
 )
 # Middleware names that mean "you must own this / have the right role" (authorization).
@@ -446,9 +446,9 @@ def auth_body_fields(text):
 def request_sources(text, sink):
     """Resolve simple local bindings used in this sink, including destructuring."""
     # Koa uses ctx.* for request input; normalize to the req.* forms handled below.
-    _n = lambda t: (t.replace("ctx.request.body", "req.body")
-                     .replace("ctx.params", "req.params")
-                     .replace("ctx.query", "req.query"))
+    _n = lambda t: (t.replace("context.request.body", "req.body").replace("ctx.request.body", "req.body")
+                     .replace("context.params", "req.params").replace("ctx.params", "req.params")
+                     .replace("context.query", "req.query").replace("ctx.query", "req.query"))
     text, sink = _n(text), _n(sink)
     source = r"\b(?:req|request)\.(body|query|params)\b(?:\.(\w+))?"
     found = set(re.findall(source, sink))
@@ -1100,6 +1100,8 @@ def main():
         if a.clean:  # only what THIS run cloned, never the whole --workdir
             for p in created:
                 shutil.rmtree(p, ignore_errors=True)
+    if any("error" in s for s in summary) and not all_findings:
+        return 2
     return 0 if summary else 2
 
 

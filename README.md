@@ -312,3 +312,9 @@ Track finding drift across a folder of real repos (the baseline stays out of the
 python3 tests/calibrate.py /path/to/corpus --update   # write baseline
 python3 tests/calibrate.py /path/to/corpus            # compare, non-zero exit on drift
 ```
+
+## Limitations
+
+- **Diff mode** (`--diff`) runs Semgrep only on the changed files, so route/middleware context defined in unchanged files is not seen: cross-file scoring (missing-auth, mounted routers) is weaker than a full scan. Run a full scan periodically.
+- **Reflected-XSS** rule flags request data reaching `res.send/write/end`; it can also fire when that data is an indirect value (e.g. a fetched URL's response body), so review XSS hits in context.
+- **NestJS** request inputs via `@Param/@Body/@Query` are covered for injection and IDOR; guard-based (`@UseGuards`) missing-auth is not modeled yet.
