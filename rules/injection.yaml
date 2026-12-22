@@ -276,6 +276,11 @@ rules:
             - pattern: '$CP.spawn($C, ..., {..., shell: true, ...})'
             - pattern: 'spawnSync($C, ..., {..., shell: true, ...})'
             - pattern: '$CP.spawnSync($C, ..., {..., shell: true, ...})'
+            # execFile/execFileSync only run a shell when shell:true is set
+            - pattern: 'execFile($C, ..., {..., shell: true, ...})'
+            - pattern: '$CP.execFile($C, ..., {..., shell: true, ...})'
+            - pattern: 'execFileSync($C, ..., {..., shell: true, ...})'
+            - pattern: '$CP.execFileSync($C, ..., {..., shell: true, ...})'
         - focus-metavariable: $C
 
 # -----------------------------------------------------------------------------
