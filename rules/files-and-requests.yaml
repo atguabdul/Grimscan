@@ -72,6 +72,14 @@ rules:
         - pattern: parseInt(...)
         - pattern: Number(...)
         - pattern: uuidValidate(...)
+        # A value looked up from a store/ORM by id is a stored record field, not the
+        # raw request path: treat the lookup result as cleaned for path purposes.
+        - pattern: $S.findById(...)
+        - pattern: $S.findByPk(...)
+        - pattern: $S.findOne(...)
+        - pattern: $S.findUnique(...)
+        - pattern: $S.getItem(...)
+        - pattern: $S.getById(...)
   pattern-sinks:
     - patterns:
         - pattern-either:
