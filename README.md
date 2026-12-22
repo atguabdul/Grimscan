@@ -1,4 +1,4 @@
-# grimscan
+# Grimscan
 
 Sniffs out **possible security bugs** in Node.js / Express code and ranks
 them, so you read the strongest leads first.

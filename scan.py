@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-grimscan: find and rank possible security bugs (IDOR, injection, SSRF, path traversal,
+Grimscan: find and rank possible security bugs (IDOR, injection, SSRF, path traversal,
 open redirect, missing auth, mass assignment, prototype pollution, JWT) in Node.js / Express code.
 
     python3 scan.py https://github.com/owner/repo [owner/other ...]
@@ -156,7 +156,7 @@ VERSION = "0.3.0"
 
 
 def log(msg):
-    print(f"[grimscan] {msg}", file=sys.stderr)
+    print(f"[Grimscan] {msg}", file=sys.stderr)
 
 
 # --- step 1: get the code ------------------------------------------------------
@@ -920,7 +920,7 @@ def write_reports(findings, summary, outdir, min_conf):
     (outdir / "report.json").write_text(json.dumps({"summary": summary, "findings": findings}, indent=2), encoding="utf-8")
 
     shown = [f for f in findings if f["confidence"] >= min_conf]
-    md = ["# grimscan report", "",
+    md = ["# Grimscan report", "",
           f"Generated {time.strftime('%Y-%m-%d %H:%M')}. "
           "Scores are a reading order, not a verdict: confirm every lead by hand in your own lab.", "",
           "| Repo | Files scanned | Findings | High | Medium | Low |", "|---|---|---|---|---|---|"]
@@ -967,7 +967,7 @@ def write_reports(findings, summary, outdir, min_conf):
     (outdir / "report.md").write_text("\n".join(md), encoding="utf-8")
 
     driver = {
-        "name": "grimscan",
+        "name": "Grimscan",
         "version": VERSION,
         "informationUri": "https://github.com/atguabdul/grimscan",
         "rules": [
@@ -1038,7 +1038,7 @@ def main():
     ap.add_argument("--clone-timeout", type=int, default=600, help="seconds per clone (default 600)")
     ap.add_argument("--scan-timeout", type=int, default=1800, help="seconds per repo scan (default 1800)")
     ap.add_argument("--clean", action="store_true", help="delete the clones made in this run when done")
-    ap.add_argument("--version", action="version", version=f"grimscan {VERSION}")
+    ap.add_argument("--version", action="version", version=f"Grimscan {VERSION}")
     a = ap.parse_args()
 
     for tool, hint in (("semgrep", "python3 -m pip install semgrep"), ("git", "install git")):
