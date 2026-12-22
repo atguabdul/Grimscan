@@ -469,11 +469,18 @@ def request_sources(text, sink):
 
 
 def validated_columns(text):
-    clean = r"(?:\w+\.)*(?:normali[sz]e|validate|pick)\w*\s*\("
+    # Column names taken from a validated / whitelisted object are not injectable
+    # (the values beside them are parameterised). Recognise the helper that builds
+    # that object, whether assigned plainly or by destructuring.
+    verbs = r"(?:normali[sz]e\w*|validate\w*|sanitiz\w*|whitelist\w*|allowed\w*|coerce\w*|\bpick\b|onlyFields|cleanFields|parseFields)"
+    clean = r"(?:\w+\.)*" + verbs + r"\s*\("
     if re.search(r"Object\.keys\(\s*" + clean, text, re.I):
         return True
-    names = re.findall(r"\b(\w+)\s*=\s*(?:await\s+)?" + clean, text, re.I)
-    return any(re.search(rf"Object\.keys\(\s*{name}\s*\)", text) for name in names)
+    validated = set()
+    for m in re.finditer(r"\b(?:const|let|var)\s+(\{[^{}]+\}|\w+)\s*=\s*(?:await\s+)?" + clean, text, re.I):
+        tgt = m.group(1)
+        validated.update(re.findall(r"\w+", tgt) if tgt.startswith("{") else [tgt])
+    return any(re.search(rf"Object\.keys\(\s*{re.escape(n)}\s*\)", text) for n in validated)
 
 
 def checked_path(text, sink):
@@ -634,8 +641,8 @@ def score_generic(f, handler, route, files):
     san = CLASS_SANITIZER.get(cls)
     sink = f.get("sink", code)
     if cls == "sqli" and validated_columns(htext):
-        conf -= 20
-        reasons.append(("-", "the handler builds column names from a validated or filtered object"))
+        conf -= 35
+        reasons.append(("-", "column names come from a validated/whitelisted object and values are parameterised: confirm the whitelist"))
     if cls == "sqli" and (
             re.search(r"(?i)order\s+by[^;]{0,60}\$\{?\s*(?:\w*sort\w*|\w*order\w*|\w*column\w*|field|direction)\b", sink)
             or re.search(r"(?i)\b(?:toPaginationOptions|paginationOptions|buildSort|parseSort|sanitizeSort|getSortField)\b", htext)
