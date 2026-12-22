@@ -347,7 +347,7 @@ def build_context(results, files, root):
     for r in results:
         cid = r["check_id"].split(".")[-1]
         path = r["path"]
-        if cid == "idor-context-handler":
+        if cid in ("idor-context-handler", "koa-context-handler"):
             s, e = r["start"]["line"], r["end"]["line"]
             lines = files.lines(path)
             name = handler_name(lines[s - 1]) if lines else None
@@ -582,7 +582,7 @@ def score(f, handler, route, files, trusted_fields=()):
     compares_identity = bool(OWNERSHIP_COMPARE.search(htext))
 
     if has_authz:
-        conf -= 35
+        conf -= 45
         reasons.append(("-", f"route has middleware that may check ownership/role: {mw_text[:80]}"))
     if compares_identity:
         conf -= 35
