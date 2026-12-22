@@ -645,7 +645,7 @@ def score_generic(f, handler, route, files):
         reasons.append(("-", "column names come from a validated/whitelisted object and values are parameterised: confirm the whitelist"))
     if cls == "sqli" and (
             re.search(r"(?i)order\s+by[^;]{0,60}\$\{?\s*(?:\w*sort\w*|\w*order\w*|\w*column\w*|field|direction)\b", sink)
-            or re.search(r"(?i)\b(?:toPaginationOptions|paginationOptions|buildSort|parseSort|sanitizeSort|getSortField)\b", htext)
+            or re.search(r"(?i)\b(?:toPaginationOptions|paginationOptions|buildSort|parseSort|sanitizeSort|getSortField|_?build\w*(?:where|filter|sort|query)\w*|parse\w*[Ff]ilters?|whereClause|filterConditions|filterSql)\b", htext)
             or re.search(r"(?i)\b\w*(?:valid|allow|whitelist|permitted|enum|types?|kinds?|accepted|supported)\w*\s*\.\s*(?:includes|has|indexOf)\s*\(", htext)):
         conf -= 25
         reasons.append(("-", "the interpolated part is a column/sort position, usually validated against an allow-list: confirm that list before trusting it"))
