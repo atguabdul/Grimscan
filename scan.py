@@ -592,6 +592,13 @@ def score(f, handler, route, files, trusted_fields=()):
     if not compares_identity and uses_identity and re.search(
             r"(?i)\b(?:owner|account|tenant|org|family|created_by|member)\w*_?(?:id|by)\s*=\s*[$:@]\w", htext):
         compares_identity = True
+    # ORM / query-builder ownership scoping: a where/filter object that pins the row to the
+    # caller ({ userId: req.user.id }, { user: req.user._id }, findOne({ _id, owner: req.userId }))
+    # is an ownership check even without an == comparison. The value must BE the logged-in identity.
+    if not compares_identity and re.search(
+            r"(?i)\b(?:user|owner|account|creator|author|member|tenant|org|created_?by|owned_?by)(?:_?id)?"
+            r"\s*:\s*(?:await\s+)?(?:" + IDENTITY.pattern + r")", htext):
+        compares_identity = True
 
     if has_authz:
         conf -= 45
