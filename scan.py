@@ -587,6 +587,11 @@ def score(f, handler, route, files, trusted_fields=()):
     has_authz = bool(AUTHZ_MW.search(mw_text))
     uses_identity = bool(IDENTITY.search(htext))
     compares_identity = bool(OWNERSHIP_COMPARE.search(htext))
+    # Raw-SQL ownership scoping: WHERE owner_id = $n / family_owner_id = $n, with a session
+    # identity in the handler, confines the query to the caller's own rows (not an ORM .where()).
+    if not compares_identity and uses_identity and re.search(
+            r"(?i)\b(?:owner|account|tenant|org|family|created_by|member)\w*_?(?:id|by)\s*=\s*[$:@]\w", htext):
+        compares_identity = True
 
     if has_authz:
         conf -= 45
