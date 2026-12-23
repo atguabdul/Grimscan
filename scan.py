@@ -326,6 +326,7 @@ class FileCache:
 def handler_name(first_line):
     """Guess the name of a handler from the line where it starts."""
     for pat in (r"function\s+(\w+)", r"(?:exports|module\.exports)\.(\w+)\s*=",
+                r"(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=",
                 r"(\w+)\s*[:=]\s*(?:async\s*)?(?:function|\()", r"^\s*(?:async\s+)?(\w+)\s*\("):
         m = re.search(pat, first_line)
         if m and m.group(1) not in ("function", "async", "if", "for", "while", "return"):
@@ -410,9 +411,10 @@ def build_context(results, files, root):
             # The arrow has no name, so look a few lines up for the outer function.
             back = s - 2
             while name is None and back >= max(0, s - 6):
-                m = re.search(r"function\s+(\w+)|(\w+)\s*[:=]\s*(?:async\s*)?\(?\s*\)?\s*=>", lines[back])
+                m = re.search(r"function\s+(\w+)|(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=|"
+                              r"(\w+)\s*[:=]\s*(?:async\s*)?\(?\s*\)?\s*=>", lines[back])
                 if m:
-                    name = m.group(1) or m.group(2)
+                    name = m.group(1) or m.group(2) or m.group(3)
                 back -= 1
             handlers.append({"path": path, "start": s, "end": e, "name": name})
         elif cid == "idor-context-router-use":
@@ -435,6 +437,93 @@ def build_context(results, files, root):
                            "last": args[-1] if args else "",
                            "text": txt, "args": args[1:]})
     return handlers, routes
+
+
+def parse_route_chains(src):
+    """Find route registrations the Semgrep context rule misses, chiefly the
+    router.route('/x').get(mw, handler).put(...).delete(...) chaining style where
+    the path sits on .route(), not on the verb call. Yields
+    (verb, path, [middleware args], handler_name, line) for every verb call that
+    has a '/'-path. Calls with no discoverable path (axios.get(url), arr.delete(x))
+    are skipped, so only real route registrations become entries."""
+    out = []
+    for m in re.finditer(r"\.(get|post|put|patch|delete|all)\s*\(", src):
+        verb = m.group(1).upper()
+        args = split_args(src[m.start():])
+        if not args:
+            continue
+        first = args[0].strip()
+        if re.match(r"""^["'`]/""", first):
+            path, rest = first.strip("'\"`"), args[1:]
+        else:
+            # chained style: the path is on the nearest preceding .route('/...')
+            before = re.findall(r"\.route\s*\(\s*['\"`](/[^'\"`]*)['\"`]\s*\)", src[:m.start()])
+            path, rest = (before[-1] if before else ""), args
+        if not path:
+            continue
+        handler, mws = None, rest
+        if rest and re.fullmatch(r"[\w$.]+", rest[-1].strip()):
+            handler, mws = rest[-1].strip().split(".")[-1], rest[:-1]
+        out.append((verb, path, mws, handler, src.count("\n", 0, m.start()) + 1))
+    return out
+
+
+def local_route_files(routes, files, root):
+    """On-disk paths of local router modules reached by a mount (app.use('/x', router)
+    or router.use(sub)), resolved even when Semgrep captured no route inside them -
+    a file whose routes are all .route().verb() chains produces no captured context,
+    so it is otherwise invisible."""
+    root = Path(root).resolve()
+    suffixes = ("", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
+                "/index.js", "/index.ts", "/index.mjs")
+    local = r"""['"](\.\.?/[^'"]+)['"]"""
+    bindings = {}
+    for path in {r["path"] for r in routes}:
+        src = "\n".join(files.lines(path))
+        names = bindings[path] = {}
+        for spec, module in re.findall(r"(?<![\w$.])([\w$]+|\{[^{}]*\})\s*=\s*\brequire\s*\(\s*" + local + r"\s*\)", src):
+            for item in spec.strip("{}").split(","):
+                names[item.split(":")[-1].strip()] = module
+        for spec, module in re.findall(r"\bimport\s+([\w$]+|\{[^{}]*\})\s+from\s*" + local, src):
+            for item in spec.strip("{}").split(","):
+                names[re.split(r"\bas\b", item)[-1].strip()] = module
+    out = set()
+    for u in routes:
+        if u["verb"] not in ("USE", "FILEUSE") or not u.get("args"):
+            continue
+        target = u["last"] or u["args"][-1]
+        m = re.fullmatch(r"(?:require|import)\s*\(\s*" + local + r"\s*\)", target)
+        module = m.group(1) if m else bindings.get(u["path"], {}).get(target)
+        if not module:
+            continue
+        base = (Path(u["path"]).parent / module).resolve()
+        for suffix in suffixes:
+            cand = Path(str(base) + suffix)
+            if cand.is_file() and (cand == root or root in cand.parents):
+                out.add(str(cand))
+                break
+    return out
+
+
+def chain_routes(routes, files, root):
+    """Synthesize route entries for registrations the Semgrep context rule misses,
+    so a controller handler in another file links to the route - and its auth
+    middleware - that mounts it. Covers the router.route('/x').verb(...) chaining
+    style and routers mounted from a file with no plainly-captured route. Entries
+    already captured (same file+verb+path) are left to Semgrep."""
+    captured = {(r["path"], r.get("verb"), r.get("route")) for r in routes}
+    look = {r["path"] for r in routes} | local_route_files(routes, files, root)
+    extra = []
+    for path in look:
+        for verb, rpath, mws, handler, line in parse_route_chains("\n".join(files.lines(path))):
+            if (path, verb, rpath) in captured:
+                continue
+            args = list(mws) + ([handler] if handler else [])
+            extra.append({"path": path, "start": line, "end": line, "col": 1,
+                          "end_col": float("inf"), "verb": verb, "route": rpath,
+                          "middleware": mw_names(mws), "last": handler or "",
+                          "text": "", "args": args})
+    return extra
 
 
 def enclosing_handler(f, handlers):
@@ -913,6 +1002,8 @@ def level(c):
 
 def analyse(repo, root, results, files):
     handlers, routes = build_context(results, files, root)
+    # Link controllers to route files the context rule misses (chained .route().verb()).
+    routes += chain_routes(routes, files, root)
     trusted_fields = set()
     for h in handlers:
         trusted_fields.update(auth_body_fields(files.text(h["path"], h["start"], h["end"])))
