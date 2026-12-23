@@ -129,6 +129,14 @@ AUTH_GUARD_CALL = re.compile(
     r"\s*\(\s*(?:req|request|ctx)\s*[,)]",
     re.I,
 )
+# A tenant/row-scope wrapper that runs the handler inside an identity-scoped DB context
+# (Postgres RLS and the like): scopedRead(pools, req, ...), scopedWrite(...), withTenant(req),
+# requireScope(req).userId. Auth+tenancy live in the wrapper, not in a named route middleware.
+SCOPE_WRAPPER = re.compile(
+    r"\b(?:scoped[A-Za-z]*|with(?:Scope|Tenant|User|Account|Auth|Session|Rls|Pg|Db)[A-Za-z]*|"
+    r"require(?:Scope|Tenant)[A-Za-z]*|runScoped|inScope|asUser|forUser)\s*\(",
+    re.I,
+)
 # Records that hurt when leaked or changed.
 SENSITIVE = re.compile(
     r"(?i)(user|account|order|invoice|payment|transaction|message|chat|document|file|"
@@ -678,6 +686,10 @@ def score(f, handler, route, files, trusted_fields=()):
     if not compares_identity and re.search(
             r"\.(?:includes|has|indexOf|contains)\s*\(\s*(?:await\s+)?(?:" + IDENTITY.pattern + r")", htext):
         compares_identity = True
+    # Tenant/row-scope wrapper (RLS): the handler runs inside scopedRead/scopedWrite(req, ...)
+    # or requireScope(req), so every query is confined to the caller's rows at the DB layer.
+    if not compares_identity and SCOPE_WRAPPER.search(htext):
+        compares_identity = True
     # Tenancy scoping: the row is pinned to the caller's license/branch/workspace, directly
     # ({ license: req.user.license }) or via a *Filter(req.user) helper (branchFilter(req.user)).
     if not compares_identity and (
@@ -872,7 +884,7 @@ def score_missing_auth(verb, path, middleware, handler, filename):
         return None
     mw_text = " ".join(m.split("(")[0] for m in middleware)
     if (AUTH_LIKE.search(mw_text) or IDENTITY.search(handler) or AUTHN_CALL.search(handler)
-            or AUTH_GUARD_CALL.search(handler)):
+            or AUTH_GUARD_CALL.search(handler) or SCOPE_WRAPPER.search(handler)):
         return None
 
     conf = 45
