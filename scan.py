@@ -112,6 +112,11 @@ AUTHZ_HELPER_CALL = re.compile(
     r"(?:Owned|Owner|Ownership|Access|Writer|Editor|Member|Membership|Brand|Tenant|Workspace|"
     r"Org|Team|Scope|Customer|Permission|Role)\w*"
     r"|(?:find|fetch|get|load)\w*?Owned\w*"
+    # permission-predicate helpers that return an allow/deny result: assertCanCancel(req, obj),
+    # authorizeBookingAccess(...), canEdit(user, doc). The result is usually checked right after.
+    r"|(?:assert|require|ensure|check|verify|guard)\w*?Can[A-Z]\w*"
+    r"|authori[sz]e\w*"
+    r"|can(?:Access|Edit|Update|Delete|Remove|Modify|View|Read|Write|Manage|Cancel|Mutate)\w*"
     r")\s*\(",
     re.I,
 )
@@ -667,6 +672,11 @@ def score(f, handler, route, files, trusted_fields=()):
     # Ownership / access enforced by a named helper call given the identity (not route middleware):
     # assertWriter(id, req.user.id), findOwnedAgent(agentId, userId), requireCustomer(req, res).
     if not compares_identity and AUTHZ_HELPER_CALL.search(htext):
+        compares_identity = True
+    # Membership check: the caller must be in a collection on the record, e.g.
+    # conversation.participants.includes(req.user._id), board.members.has(req.user.id).
+    if not compares_identity and re.search(
+            r"\.(?:includes|has|indexOf|contains)\s*\(\s*(?:await\s+)?(?:" + IDENTITY.pattern + r")", htext):
         compares_identity = True
     # Tenancy scoping: the row is pinned to the caller's license/branch/workspace, directly
     # ({ license: req.user.license }) or via a *Filter(req.user) helper (branchFilter(req.user)).
