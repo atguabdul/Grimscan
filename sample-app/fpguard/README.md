@@ -1,0 +1,1 @@
+Secure/insecure coding examples that guard the lint tool's recognition of ownership checks, scope wrappers, auth guards, mount gates, tagged-template SQL, Fastify preHandler auth, and the cross-file controller/route split. Each SAFE line must rank below its VULN twin; see tests/run_tests.py.
