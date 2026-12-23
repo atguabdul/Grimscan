@@ -13,27 +13,27 @@ router.put('/notes-open/:id', protect, async (req, res) => {
   res.json(n);
 });
 
-router.delete('/tasks/:id', protect, async (req, res) => {
+router.put('/tasks/:id', protect, async (req, res) => {
   const uid = req.user._id;
-  const task = await Task.findById(req.params.id); // SAFE:idor
+  const task = await Task.findById(req.params.id);
   if (task.owner.toString() !== uid.toString()) return res.sendStatus(403);
-  await task.deleteOne();
-  res.json({ ok: true });
+  const updated = await Task.findByIdAndUpdate(req.params.id, req.body); // SAFE:idor
+  res.json(updated);
 });
-router.delete('/tasks-open/:id', protect, async (req, res) => {
-  const task = await Task.findById(req.params.id); // VULN:idor
-  await task.deleteOne();
-  res.json({ ok: true });
+router.put('/tasks-open/:id', protect, async (req, res) => {
+  const updated = await Task.findByIdAndUpdate(req.params.id, req.body); // VULN:idor
+  res.json(updated);
 });
 
-router.get('/boards/:id', protect, async (req, res) => {
-  const project = await Project.findById(req.params.id); // SAFE:idor
-  if (!project.members.includes(req.user.id)) return res.sendStatus(403);
-  res.json(project);
+router.put('/boards/:id', protect, async (req, res) => {
+  const board = await Project.findById(req.params.id);
+  if (!board.members.includes(req.user.id)) return res.sendStatus(403);
+  const updated = await Project.findByIdAndUpdate(req.params.id, req.body); // SAFE:idor
+  res.json(updated);
 });
-router.get('/boards-open/:id', protect, async (req, res) => {
-  const project = await Project.findById(req.params.id); // VULN:idor
-  res.json(project);
+router.put('/boards-open/:id', protect, async (req, res) => {
+  const updated = await Project.findByIdAndUpdate(req.params.id, req.body); // VULN:idor
+  res.json(updated);
 });
 
 router.put('/projects/:id', protect, async (req, res) => {
