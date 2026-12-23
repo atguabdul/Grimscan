@@ -69,7 +69,7 @@ AUTHN_MW = re.compile(
 # Broader hints for missing-auth only. Keep "author" distinct from "authorize".
 AUTH_LIKE = re.compile(
     r"auth(?!or(?!i[sz]))|protect|login|logged|session|jwt|passport|token|guard|permission|"
-    r"role|api_?key|signed|verify|ensure|require(?:user|admin|role|permission|login)|isadmin|acl|rbac", re.I
+    r"role|api_?key|signed|verify|ensure|require(?:user|admin|role|permission|login)|admin|acl|rbac", re.I
 )
 AUTH_SKIP = re.compile(
     r"(^|/)(node_modules|tests?|__tests__|spec|__mocks__|e2e|cypress|playwright|fixtures|examples|demo|docs)/"
@@ -86,6 +86,13 @@ PUBLIC_ROUTE = re.compile(
     r"webhook|health|\bping\b|invite/accept|unsubscribe|resend|(?:^|/)auth(?:/|$)|"
     r"\b(?:token|refresh|status|contact|subscribe)\b"
 )
+# File/dir names that mark an intentionally public auth-flow route, matched against the file
+# PATH (not the route "/"): routes/api/login/routes.js, auth/register/, oauth/callback.js.
+# Kept narrow — only unambiguous pre-login flows, so a /subscriptions or /status file is NOT swept in.
+PUBLIC_FILE = re.compile(
+    r"(?i)(^|/)(login|logout|signin|sign-in|signup|sign-up|register|registration|"
+    r"forgot|forgot-password|reset|reset-password|oauth|sso|callback|webhooks?)(/|[._-]|$)"
+)
 # Middleware names that mean "you must own this / have the right role" (authorization).
 AUTHZ_MW = re.compile(
     r"\b(?!isAuthori[sz]ed\b)("
@@ -94,6 +101,28 @@ AUTHZ_MW = re.compile(
     r"can[A-Z]\w*|can|acl\w*|ACL|\w*[Rr]ole\w*|\w*[Aa]dmin\w*|\w*[Pp]olicy\w*|"
     r"(has|check|ensure|require|verify)[A-Z]?\w*[Aa]ccess\w*|[Aa]bility\w*"
     r")\b"
+)
+# An ownership / access check done by a NAMED helper call inside the handler body
+# (not route middleware): assertWriter(id, req.user.id), findOwnedAgent(agentId, userId),
+# assertBrandAccess(...), requireCustomer(req, res), ensureMember(...). Guard verbs pair with
+# ownership/access nouns; plain fetch verbs only pair with "Owned" (so getTeam() is NOT matched).
+AUTHZ_HELPER_CALL = re.compile(
+    r"\b(?:"
+    r"(?:assert|require|ensure|check|verify|guard)\w*?"
+    r"(?:Owned|Owner|Ownership|Access|Writer|Editor|Member|Membership|Brand|Tenant|Workspace|"
+    r"Org|Team|Scope|Customer|Permission|Role)\w*"
+    r"|(?:find|fetch|get|load)\w*?Owned\w*"
+    r")\s*\(",
+    re.I,
+)
+# An authentication guard CALLED inside the handler body (not as route middleware), taking the
+# request object: if (!await checkAuth(req, res)) return; / requireCustomer(req, res) /
+# getSessionUser(request). The trailing (req[,)] keeps getUserById(req.params.id) from matching.
+AUTH_GUARD_CALL = re.compile(
+    r"\b(?:require|ensure|check|verify|assert|validate|get|is)\w*?"
+    r"(?:Auth|Authenticated|Login|LoggedIn|Session|User|Customer|Principal|CurrentUser|Viewer)\w*"
+    r"\s*\(\s*(?:req|request|ctx)\s*[,)]",
+    re.I,
 )
 # Records that hurt when leaked or changed.
 SENSITIVE = re.compile(
@@ -326,6 +355,19 @@ def mw_names(args):
     out = []
     for a in args:
         a = a.strip()
+        # Fastify route options object: { preHandler: [auth, ...], onRequest: fn, schema: {...} }.
+        # The names that gate the route live in the preHandler/onRequest/preValidation hooks; pull
+        # those out so Fastify auth is seen (an Express route never passes an options object here).
+        if a.startswith("{"):
+            for hook in re.finditer(
+                    r"(?:preHandler|onRequest|preValidation|preParsing)\s*:\s*"
+                    r"(\[[^\]]*\]|[A-Za-z_$][\w$.]*(?:\([^()]*\))?)", a):
+                val = hook.group(1)
+                if val.startswith("["):
+                    out.extend(mw_names(split_args("(" + val[1:-1] + ")")))
+                else:
+                    out.extend(mw_names([val]))
+            continue
         m = re.match(r"^(?!function\b|async\b)([A-Za-z_$][\w$.]*)(\([^()]{0,40}\))?", a)
         if m and "=>" not in a.split("(")[0]:
             out.append(m.group(0))
@@ -599,6 +641,41 @@ def score(f, handler, route, files, trusted_fields=()):
             r"(?i)\b(?:user|owner|account|creator|author|member|tenant|org|created_?by|owned_?by)(?:_?id)?"
             r"\s*:\s*(?:await\s+)?(?:" + IDENTITY.pattern + r")", htext):
         compares_identity = True
+    # Identity captured in a local variable (const userId = req.user._id; const { _id } = req.user)
+    # and then compared is still an ownership check: fetch-then-compare, e.g.
+    #   const uid = req.user._id; const t = await Task.findById(id);
+    #   if (t.userId.toString() !== uid.toString()) return 403
+    if not compares_identity:
+        aliases = set(re.findall(
+            r"\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:await\s+)?(?:" + IDENTITY.pattern + r")", htext))
+        for mm in re.finditer(
+                r"\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*(?:await\s+)?(?:" + IDENTITY.pattern + r")", htext):
+            for part in mm.group(1).split(","):
+                nm = part.split(":")[-1].strip()
+                if re.fullmatch(r"[A-Za-z_]\w*", nm or ""):
+                    aliases.add(nm)
+        for a in aliases:
+            if len(a) < 2:
+                continue
+            ae = re.escape(a)
+            if re.search(
+                    rf"[!=]==?\s*[^;\n]{{0,40}}\b{ae}\b"
+                    rf"|\b{ae}\b(?:\?\.|[\w.\[\]'\"()])*\s*(?:[!=]==?|\.equals\()"
+                    rf"|\.equals\(\s*{ae}\b", htext):
+                compares_identity = True
+                break
+    # Ownership / access enforced by a named helper call given the identity (not route middleware):
+    # assertWriter(id, req.user.id), findOwnedAgent(agentId, userId), requireCustomer(req, res).
+    if not compares_identity and AUTHZ_HELPER_CALL.search(htext):
+        compares_identity = True
+    # Tenancy scoping: the row is pinned to the caller's license/branch/workspace, directly
+    # ({ license: req.user.license }) or via a *Filter(req.user) helper (branchFilter(req.user)).
+    if not compares_identity and (
+            re.search(r"(?i)\b(?:license|branch|workspace|company|store|shop|site|tenant|org)(?:_?id)?"
+                      r"\s*:\s*(?:await\s+)?(?:" + IDENTITY.pattern + r")", htext)
+            or re.search(r"(?i)\b(?:branch|license|tenant|workspace|org|account|scope)\w*[Ff]ilter"
+                         r"\s*\(\s*(?:" + IDENTITY.pattern + r")", htext)):
+        compares_identity = True
 
     if has_authz:
         conf -= 45
@@ -661,6 +738,10 @@ def score_generic(f, handler, route, files):
             or re.search(r"(?i)\b\w*(?:valid|allow|whitelist|permitted|enum|types?|kinds?|accepted|supported)\w*\s*\.\s*(?:includes|has|indexOf)\s*\(", htext)):
         conf -= 25
         reasons.append(("-", "the interpolated part is a column/sort position, usually validated against an allow-list: confirm that list before trusting it"))
+    if cls == "sqli" and re.search(
+            r"(?:(?<![.\w])(?:SQL|sql)|\$queryRaw(?!Unsafe)|Prisma\.sql)\s*`", htext):
+        conf -= 30
+        reasons.append(("-", "the query uses a tagged template (SQL`...` / $queryRaw`...`), which parameterises interpolated values: confirm the tag library really binds them"))
     if cls == "nosqli" and {k for k, _ in request_sources(htext, sink)} == {"query"} and express5(f["path"], files):
         conf -= 20
         reasons.append(("-", "Express 5 parses query strings as plain strings, so ?x[$ne]= does not make an object (JSON bodies still can)"))
@@ -775,10 +856,13 @@ def guarded_mounts(route, entries, uses, mounts=None, seen=()):
 
 def score_missing_auth(verb, path, middleware, handler, filename):
     """Return a score and reasons, or None for public or apparently protected routes."""
-    if verb not in ("POST", "PUT", "PATCH", "DELETE", "ALL") or PUBLIC_ROUTE.search(re.sub(r":[\w-]+", "", path)):
+    if (verb not in ("POST", "PUT", "PATCH", "DELETE", "ALL")
+            or PUBLIC_ROUTE.search(re.sub(r":[\w-]+", "", path))
+            or PUBLIC_FILE.search(filename)):
         return None
     mw_text = " ".join(m.split("(")[0] for m in middleware)
-    if AUTH_LIKE.search(mw_text) or IDENTITY.search(handler) or AUTHN_CALL.search(handler):
+    if (AUTH_LIKE.search(mw_text) or IDENTITY.search(handler) or AUTHN_CALL.search(handler)
+            or AUTH_GUARD_CALL.search(handler)):
         return None
 
     conf = 45
